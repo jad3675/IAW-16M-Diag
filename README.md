@@ -1,0 +1,200 @@
+# 16M Diag
+
+Android diagnostics and logging for the Weber-Marelli IAW 1.6M ECU as fitted to Ducati
+(748, 916, 996 Biposto and relatives). Plug a K-line cable into the phone and the bike and it reads
+live data, reads and clears faults, runs the actuator tests, records rides to CSV, and shows where
+on the fuel map the engine actually spends its time.
+
+No laptop, no Windows, no dongle licence.
+
+## Status
+
+**Not yet proven on a motorcycle.** The protocol was worked out from documentation and a firmware
+disassembly, and the whole app runs against a simulated ECU in the test suite. It has not yet
+completed a session with a real ECU. Treat it as a beta until this paragraph changes, and send the
+Log tab's output if it fails to connect: the raw handshake is recorded there for exactly that reason.
+
+Known unknowns:
+
+- Other makes that used the 1.6M (Moto Guzzi and others). The handshake should be the same, but
+  what each value means and how it is scaled may not be. Untested; reports and logs are welcome.
+- Whether every KKL cable works without the L-line connected.
+- Whether aftermarket chips that altered the firmware still answer diagnostics.
+- Screen-off recording on Android 14 and later, which is strict about background services.
+
+## What it does
+
+| Tab | What you get |
+|---|---|
+| **Live** | RPM, throttle (volts and degrees), injector time, spark advance, water and air temperature, barometer, battery. Smoothed so it can be read, with a Hold button. |
+| **Record** | CSV logging with GPS speed and accelerometer, a heat map of time spent in each fuel-map cell, 3D map views, saved logs with street-map replay and log-to-log comparison. |
+| **Faults** | Present and stored faults in plain words, with clear. |
+| **Tests** | Fuel pump, both injectors, both coils, tachometer. Throttle setup lives here too. |
+| **Log** | Adapter, ECU part number, wake-up code, and the raw protocol trace. Shareable. |
+
+### Logging
+
+One CSV row per ECU sample, about 15 a second. Columns:
+
+    time_s, rpm, tps_raw, tps_deg, inj_ms, advance_deg, water_c, air_c, baro_mmhg, battery_v,
+    fgstat_hex, rpm_cell, tps_cell, gps_kmh, rpm_per_kmh, gps_lat, gps_lon, gps_acc_m,
+    accel_x, accel_y, accel_z
+
+- Engine speed, throttle and injector time are fresh in every row, spark advance in every other row,
+  and the slow values (temperatures, barometer, battery) about once a second.
+- `rpm_cell` and `tps_cell` place the sample on the 16 x 16 fuel map.
+- `rpm_per_kmh` is constant in any one gear, so it tells you the gear without a gear sensor.
+- Injector time is the horizontal cylinder's. The stock protocol does not expose the vertical one.
+- Logs are saved in the app's own folder. Share them, or copy them to Downloads, from the Record tab.
+
+### Map views
+
+- **Heat map.** Time spent in each cell, with the live cell outlined and the most used cells listed.
+- **3D.** Surfaces you can turn by dragging, with the engine's live position marked. Besides the
+  chip's own fuel and spark maps, it can show what was *measured* in each cell while the engine ran:
+  mean injector time and mean spark advance. Those build up from live data alone, so they work on a
+  chip nobody has ever read.
+- **Street map.** A saved log's GPS track on OpenStreetMap, coloured by speed, RPM or throttle.
+- **Compare.** Two logs set against each other cell by cell: percent change in injector time and
+  degrees change in spark, with a warning when the two rides were at different engine temperatures.
+
+### Chip images
+
+The map grid needs to know the chip's breakpoints. Three grids are built in (916, 748, 996), and
+chips vary, so for an exact match load an EPROM dump of the chip that is in the ECU: **Record,
+Load image**, then pick a 32 or 64 kB `.bin`.
+
+- Breakpoints, the throttle lookup, and the fuel and spark maps are read from the image.
+- Map values are only shown if they behave like a map. An unfamiliar firmware layout loads with
+  breakpoints only, never with nonsense numbers.
+- Blank dumps and files damaged by being handled as text (no zero bytes anywhere) are refused, with
+  the reason.
+- The image never leaves the phone. No fuel or spark values ship with the app.
+
+### Throttle setup
+
+- The sensor as the ECU sees it, in millivolts and degrees.
+- A check of the 150 mV closed-throttle baseline. The ECU reads in steps of about 20 mV, so this
+  confirms you are on the right step; a multimeter is still needed for the last few millivolts.
+- The idle opening, so a setting can be noted and found again.
+- A sweep test that flags readings jumping out and straight back, the mark of a worn sensor track or
+  a poor connection.
+
+## What you need
+
+- An Android phone or tablet, Android 8.0 or later, with USB host (OTG) support.
+- A **KKL 409.1 USB cable with a genuine FTDI chip.** The ECU talks at 7812.5 baud, which FTDI
+  adapters can produce and most CH340 and similar clones cannot. The app warns if the adapter is
+  not FTDI.
+- A **Fiat 3-pin diagnostic adapter** (OBD2 socket to the 3-pin plug plus battery clips).
+- A USB-C or micro-USB OTG adapter for the phone.
+
+## Using it
+
+1. Connect cable, adapter and battery clips. Plug into the phone.
+2. Open the app and tap **Connect**. Allow USB access when asked.
+3. If the ECU does not answer at once, the app asks you to switch the ignition off, wait five
+   seconds, and switch it on with the kill switch at RUN. The ECU announces itself at power-on and
+   the app answers.
+4. For logging, tap **Record**. The first time, Android asks for location (for GPS speed) and
+   notification permission. Declining location still records, without GPS columns.
+
+Actuator tests only run with the engine stopped, and the ECU resets itself afterwards, so expect
+the fuel pump to prime again when a test ends.
+
+## Safety
+
+- Coil tests fire the ignition. Keep hands and fuel vapour away from plugs and leads.
+- Injector tests squirt whatever pressure is left in the rail.
+- The app does not write maps, trims or any other setting to the ECU. Clearing stored faults is the
+  only thing it changes.
+- Mount the phone before riding. Do not operate it on the move.
+
+## Building
+
+Requires JDK 17 or later and the Android SDK (platform 35).
+
+    ./gradlew :core:test :app:testDebugUnitTest :app:assembleDebug
+
+The APK lands in `app/build/outputs/apk/debug/`.
+
+**Signing.** With no configuration the build uses the standard Android debug key. To sign with your
+own key, create `keystore.properties` in the project root (it is git-ignored):
+
+    storeFile=/path/to/your.jks
+    storePassword=...
+    keyAlias=...
+    keyPassword=...
+
+Keep the same key across releases, or users will have to uninstall before updating.
+
+### Tests
+
+- `:core:test` covers the protocol against a simulated ECU: handshake with and without line echo,
+  waiting for key-on, live data, fault decoding, actuator tests, logging, map lookups, chip image
+  parsing, the sweep analysis and log comparison.
+- `:app:testDebugUnitTest` launches the real app on a simulated Android (Robolectric), runs a
+  session, records logs and opens every screen. It exists to catch start-up and drawing crashes
+  without a phone.
+
+If Robolectric cannot download its Android runtime by itself, set `ROBOLECTRIC_DEPS` to a folder
+holding the `android-all-instrumented` jars and it runs offline.
+
+### Layout
+
+| Path | Contents |
+|---|---|
+| `core/` | Plain Kotlin, no Android. Protocol (`Ecu16M`), scaling and fault tables (`Model`), logging (`Logging`), map grid and chip images (`MapGrid`), analysis (`Analysis`, `Track`). |
+| `core/src/testFixtures/` | The simulated ECU. Used by the tests, not shipped in the app. |
+| `app/` | Compose UI, USB transport, phone sensors, recording service. |
+
+## Protocol
+
+For anyone writing their own tool, this is what the app does on the wire.
+
+1. At power-on the ECU sends six bytes at 1200 baud: 55h, four key bytes, and a checksum (the sum of
+   the first five). A 996 Biposto sends `55 B0 80 80 80 85`.
+2. The tester sends `0F AA CC` at 1200 baud. The ECU accepts a gap of roughly 85 to 131 ms between
+   bytes and nothing else. The app uses 108 ms.
+3. The ECU switches to 7812.5 baud, 8N1.
+4. A request is a single byte, 01h to 30h. The reply is a single byte. No framing, no checksum. On a
+   single-wire K-line the tester also reads back its own byte; the app detects that during the
+   handshake.
+5. AAh enters test mode, refused while the engine turns. The ECU echoes AAh, then echoes the test
+   code (80h to 87h), runs it, and sends FFh for pass or EEh for a detected fault. FFh during a test
+   cancels it. FFh afterwards leaves test mode and the ECU warm-resets.
+
+Codes 8Eh and 8Fh reset the ECU on Ducati firmware. The app cannot send them.
+
+Two details that are easy to get wrong:
+
+- **Temperatures use an offset of 55**, per the Ducati firmware. The Fiat 16F paperwork says 40.
+- **16-bit values are served one byte per request, straight from RAM**, so the two halves can come
+  from different moments. At high RPM that is an error of 15% or more. The app reads the high byte
+  again after the low byte and re-reads if it moved.
+
+Request codes and scaling are in `core/src/main/kotlin/m16/core/Model.kt`.
+
+## Sources and credits
+
+- Fiat's "IAW 16F Technical Information" document for the diagnostic protocol.
+- TheDarkWraith's commented disassembly of the 996 Biposto firmware, published with his
+  Weber-Marelli 1.6M ECU Editor/Viewer, for how the Ducati firmware actually behaves. This project
+  would not exist without that work.
+- [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) for the USB serial drivers.
+- [osmdroid](https://github.com/osmdroid/osmdroid) and OpenStreetMap contributors for the street map.
+
+No code from other diagnostic tools is used here.
+
+The street map uses OpenStreetMap's public tile servers, which are meant for light use. A fork
+with many users should point at its own tile provider.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). The libraries it builds on keep their own licences:
+usb-serial-for-android is MIT and osmdroid is Apache-2.0.
+
+## Disclaimer
+
+This is an independent hobby project. It is not affiliated with or endorsed by Ducati or Marelli.
+You use it on your own motorcycle at your own risk.

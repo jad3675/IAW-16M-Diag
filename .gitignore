@@ -1,0 +1,16 @@
+# build output
+build/
+.gradle/
+.kotlin/
+*.apk
+
+# local machine settings
+local.properties
+.idea/
+*.iml
+
+# signing: never commit keys or their passwords
+keystore/
+*.jks
+*.keystore
+keystore.properties

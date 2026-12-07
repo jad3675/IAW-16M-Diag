@@ -1,0 +1,425 @@
+package m16.core
+
+import kotlin.concurrent.thread
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class EcuTest {
+    private fun connected(echo: Boolean, running: Boolean = false, scale: Double = 0.05): Pair<SimEcu, Ecu16M> {
+        val sim = SimEcu(lineEcho = echo, testTimeScale = scale)
+        sim.powerOn()
+        sim.engineRunning = running
+        Thread.sleep(500)
+        val ecu = Ecu16M(sim)
+        ecu.connect(3_000, {})
+        return sim to ecu
+    }
+
+    @Test fun scaling() {
+        assertEquals(1000, Scale.rpm(15_000))
+        assertEquals(0, Scale.rpm(0xFFFF))
+        assertEquals(0, Scale.rpm(0))
+        assertEquals(2.3, Scale.injectorMs(1150), 1e-9)
+        assertEquals(23, Scale.temp(78))
+        assertEquals(12.5, Scale.battery(200), 1e-9)
+        assertEquals(747, Scale.baro(249))
+        assertEquals(73, Scale.cToF(23))
+    }
+
+    @Test fun connectsToIdleEcuWithEcho() {
+        val (_, ecu) = connected(echo = true)
+        assertTrue(ecu.echo)
+        assertEquals(12.5, Scale.battery(ecu.readVar(Var.BATTERY)), 0.07)
+    }
+
+    @Test fun connectsToIdleEcuWithoutEcho() {
+        val (_, ecu) = connected(echo = false)
+        assertFalse(ecu.echo)
+        assertEquals(22, Scale.temp(ecu.readVar(Var.WATER_TEMP)))
+    }
+
+    @Test fun waitsForKeyOnAndReadsWakeCode() {
+        val sim = SimEcu(lineEcho = true)
+        val ecu = Ecu16M(sim)
+        val msgs = ArrayList<String>()
+        thread { Thread.sleep(3000); sim.powerOn() }
+        ecu.connect(12_000, { msgs += it })
+        assertEquals("55 B0 80 80 80 85", ecu.wakeCode!!.hex())
+        assertTrue(msgs.any { it.contains("ignition") })
+        assertEquals(747, ecu.readLive().baroMmHg)
+    }
+
+    @Test fun failsCleanlyWithNothingOnTheLine() {
+        val sim = SimEcu(lineEcho = true)
+        assertFailsWith<EcuException> { Ecu16M(sim).connect(2_500, {}) }
+    }
+
+    @Test fun reattachesToEcuAlreadyInDiagMode() {
+        for (echo in listOf(true, false)) {
+            val (sim, _) = connected(echo)
+            val again = Ecu16M(sim)
+            val msgs = ArrayList<String>()
+            again.connect(1_000, { msgs += it })
+            assertEquals(echo, again.echo)
+            assertFalse(msgs.any { it.contains("handshake", ignoreCase = true) }, "should not need a handshake")
+            assertEquals(249, again.readVar(Var.BARO))
+        }
+    }
+
+    @Test fun liveDataRunning() {
+        val (_, ecu) = connected(echo = true, running = true)
+        val d = ecu.readLive()
+        assertTrue(d.rpm in 1000..1200, "rpm ${d.rpm}")
+        assertTrue(d.engineTurning)
+        assertTrue(d.injectorMs in 2.0..2.6)
+        assertTrue(d.batteryV in 13.5..14.2)
+        assertEquals(8, d.tpsRaw)
+    }
+
+    @Test fun faultsDecodeAndClear() {
+        val (sim, ecu) = connected(echo = true)
+        sim.curSensorErr = 0x01
+        var r = ecu.readFaults()
+        assertEquals(listOf("Throttle position sensor"), r.current.map { it.name })
+        assertEquals("Air temperature sensor", r.stored.single().name)
+        assertTrue(r.stored.single().detail.contains("open circuit"))
+        assertEquals(TestOutcome.PASSED, ecu.runTest(ActuatorTest.CLEAR_ERRORS, {}, { false }))
+        assertTrue(ecu.stillConnected())
+        r = ecu.readFaults()
+        assertTrue(r.stored.isEmpty())
+    }
+
+    @Test fun testsRunWithAndWithoutEcho() {
+        for (echo in listOf(true, false)) {
+            val (_, ecu) = connected(echo)
+            assertEquals(TestOutcome.PASSED, ecu.runTest(ActuatorTest.TACH, {}, { false }))
+            assertTrue(ecu.stillConnected())
+            assertEquals(249, ecu.readVar(Var.BARO))
+        }
+    }
+
+    @Test fun testCanBeCancelled() {
+        for (echo in listOf(true, false)) {
+            val (_, ecu) = connected(echo, scale = 1.0)
+            val t0 = System.nanoTime()
+            val out = ecu.runTest(ActuatorTest.FUEL_PUMP, {}, { System.nanoTime() - t0 > 400_000_000 })
+            assertEquals(TestOutcome.CANCELLED, out)
+            assertTrue((System.nanoTime() - t0) / 1e9 < 5.0)
+            assertTrue(ecu.stillConnected())
+        }
+    }
+
+    @Test fun testRefusedWhileEngineRuns() {
+        val (_, ecu) = connected(echo = true, running = true)
+        assertFailsWith<EcuException> { ecu.runTest(ActuatorTest.COIL_1, {}, { false }) }
+        assertTrue(ecu.readLive().rpm > 0, "session survives a refused test")
+    }
+
+    @Test fun partNumber() {
+        val (_, ecu) = connected(echo = true)
+        assertEquals("16M.B9 DEMO", ecu.readPartNumber())
+    }
+
+    @Test fun rejectsOutOfRangeRequests() {
+        val (_, ecu) = connected(echo = true)
+        assertFailsWith<IllegalArgumentException> { ecu.readVar(0x8F) }
+        assertFailsWith<IllegalArgumentException> { ecu.readVar(0xAA) }
+    }
+
+    @Test fun mapGridPlacesSamplesInCells() {
+        assertEquals(0, MapGrid.rpmCell(0))
+        assertEquals(0, MapGrid.rpmCell(1200))
+        assertEquals(1, MapGrid.rpmCell(1300))
+        assertEquals(15, MapGrid.rpmCell(13000))
+        assertEquals(8, MapGrid.rpmCell(5100))
+        assertEquals(0.0, MapGrid.throttleDeg(8), 1e-9)
+        assertEquals(0, MapGrid.tpsCell(8))
+        assertEquals(15, MapGrid.tpsCell(255))
+        assertEquals(1.1, MapGrid.tpsAxisDeg(0), 0.05)
+        assertEquals(78.9, MapGrid.tpsAxisDeg(15), 0.05)
+        for (p in MapTables.PRESETS) {
+            assertTrue((1..15).all { p.rpmAxis[it] > p.rpmAxis[it - 1] && p.tpsAxisWords[it] > p.tpsAxisWords[it - 1] })
+            assertFalse(p.hasFuel || p.hasIgnition)
+        }
+        assertEquals(10300, MapTables.PRESET_996.rpmAxis[15])
+        assertEquals(10500, MapTables.PRESET_916.rpmAxis[15])
+        assertEquals(11500, MapTables.PRESET_748.rpmAxis[15])
+        // the lookup must never go backwards, or cells would be visited out of order
+        val lookup = MapGrid.tables.tpsLookup
+        for (i in 1..255) assertTrue(lookup[i] >= lookup[i - 1])
+        assertEquals(30.0, MapGrid.throttleDeg(MapGrid.rawForDeg(30.0)), 0.8)
+        assertEquals(null, MapGrid.tables.fuel(0, 0))
+    }
+
+    @Test fun cellUsageIgnoresDropouts() {
+        val u = CellUsage()
+        u.add(3, 2, 0.07)
+        u.add(3, 2, 0.07)
+        u.add(3, 2, 5.0)
+        assertEquals(0.14f, u.snapshot()[2 * 16 + 3], 1e-5f)
+        u.clear()
+        assertEquals(0f, u.snapshot().sum())
+    }
+
+    @Test fun csvRowMatchesHeader() {
+        val d = LiveData(5100, 2.304, 28.5, 747, 24, 85, 120, 13.94, 128, 0x06)
+        val row = CsvLog.row(12.3456, d, PhoneData(speedKmh = 102.0, lat = 39.1, lon = -84.4, accuracyM = 4.0, accelX = 0.5, accelY = -1.25, accelZ = 0.0))
+        assertEquals(CsvLog.HEADER.split(",").size, row.split(",").size)
+        assertTrue(row.startsWith("12.346,5100,120,"))
+        assertTrue(row.contains(",102.0,50.0,39.100000,-84.400000,4.0,0.50,-1.25,0.00"))
+        val bare = CsvLog.row(0.0, d, PhoneData())
+        assertEquals(CsvLog.HEADER.split(",").size, bare.split(",").size)
+        assertTrue(bare.endsWith(",,,,,,,,"))
+    }
+
+    @Test fun pollerKeepsFastValuesFreshAndRotatesSlowOnes() {
+        val (sim, ecu) = connected(echo = true, running = true)
+        sim.riding = true
+        val p = LivePoller(ecu)
+        val first = p.next()
+        assertTrue(first.rpm > 1000)
+        assertEquals(0x02, first.fgstat and 0x02)
+        val rpms = HashSet<Int>()
+        val t0 = System.nanoTime()
+        var n = 0
+        while (System.nanoTime() - t0 < 1_500_000_000L) { rpms += p.next().rpm; n++ }
+        assertTrue(n >= 12, "only $n samples in 1.5 s")
+        assertTrue(rpms.size > 3)
+        sim.engineRunning = false
+        repeat(12) { p.next() }
+        assertEquals(0, p.next().fgstat and 0x02)   // a slow value, picked up within one rotation
+        p.reset()
+        assertEquals(0, p.next().rpm)
+    }
+
+    @Test fun tornWordIsReadAgain() {
+        // 34FFh rolling over to 3500h between the two halves must never come back as 3400h or 35FFh
+        val seq = ArrayDeque(listOf(0x34, 0x00, 0x35, 0x00))
+        val t = object : Transport {
+            override val description = "scripted"
+            private var pending: Byte? = null
+            override fun setBaud(baud: Int) {}
+            override fun write(bytes: ByteArray) { pending = seq.removeFirst().toByte() }
+            override fun read(max: Int, timeoutMs: Int): ByteArray = pending?.let { pending = null; byteArrayOf(it) } ?: ByteArray(0)
+            override fun purge() {}
+            override fun close() {}
+        }
+        assertEquals(0x3500, Ecu16M(t).readWordStable(Var.REV_MSB, Var.REV_LSB))
+    }
+
+    @Test fun recordsASimulatedRide() {
+        val (sim, ecu) = connected(echo = true, running = true)
+        sim.riding = true
+        val p = LivePoller(ecu)
+        val usage = CellUsage()
+        val out = java.io.File(System.getProperty("java.io.tmpdir"), "m16-ride-test.csv")
+        val t0 = System.nanoTime()
+        var last = 0L
+        var rows = 0
+        out.bufferedWriter().use { w ->
+            w.write(CsvLog.HEADER); w.newLine()
+            while (System.nanoTime() - t0 < 4_000_000_000L) {
+                val d = p.next()
+                val now = System.nanoTime()
+                if (last != 0L) usage.add(MapGrid.rpmCell(d.rpm), MapGrid.tpsCell(d.tpsRaw), (now - last) / 1e9)
+                last = now
+                w.write(CsvLog.row((now - t0) / 1e9, d, PhoneData())); w.newLine()
+                rows++
+            }
+        }
+        val lines = out.readLines()
+        assertEquals(rows + 1, lines.size)
+        val times = lines.drop(1).map { it.substringBefore(',').toDouble() }
+        assertTrue(times.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(rows >= 40, "only $rows rows in 4 s")
+        assertEquals(4.0, usage.snapshot().sum().toDouble(), 0.3)
+        assertTrue(usage.snapshot().count { it > 0f } >= 2)
+    }
+
+    /** A made-up image with the tables [shift] bytes away from the stock addresses. */
+    private fun fakeImage(size: Int, shift: Int, withLookup: Boolean = true): ByteArray {
+        val img = ByteArray(size) { 0xFF.toByte() }
+        val base = 0x10000 - size
+        fun put(addr: Int, v: Int) { img[addr - base] = v.toByte() }
+        fun putWord(addr: Int, v: Int) { put(addr, v shr 8); put(addr + 1, v and 0xFF) }
+        for (i in 0 until 16) {
+            putWord(0xF0BE + shift + 2 * i, (9000 - 500 * i) * 4)          // 9000 rpm down to 1500
+            putWord(0xF07E + shift + 2 * i, ((75 - 4.5 * i) * 409.6).toInt())
+        }
+        for (r in 0 until 16) for (c in 0 until 16) {
+            put(0xF15E + shift + r * 16 + c, 200 - 10 * r - c)             // falls with RPM row and throttle column
+            put(0xF49D + shift + r * 16 + c, 2 * (40 - r))
+        }
+        if (withLookup) for (i in 0 until 256) putWord(0xC100 + 2 * i, i * 130)
+        for (i in 0 until 64) put(0x9000 + i, 0)                            // real firmware always has zero bytes
+        return img
+    }
+
+    @Test fun chipImageIsReadWhateverItsLayout() {
+        for ((size, shift) in listOf(0x10000 to 0, 0x10000 to 3, 0x8000 to -2)) {
+            val t = ChipImage.parse(fakeImage(size, shift), "test.bin")!!
+            assertEquals("test.bin", t.source)
+            assertEquals(1500, t.rpmAxis[0])
+            assertEquals(9000, t.rpmAxis[15])
+            assertEquals(7.5, t.tpsAxisWords[0] / MapTables.WORDS_PER_DEGREE, 0.01)
+            assertEquals(75.0, t.tpsAxisWords[15] / MapTables.WORDS_PER_DEGREE, 0.01)
+            assertTrue(t.hasFuel && t.hasIgnition)
+            assertEquals(200, t.fuel(15, 15))          // top RPM, wide open: first stored byte
+            assertEquals(200 - 150 - 15, t.fuel(0, 0)) // lowest RPM, closed: last stored byte
+            assertEquals(200 - 15, t.fuel(15, 0))
+            assertEquals(40.0, t.ignitionDeg(15, 3)!!, 1e-9)
+            assertEquals(25.0, t.ignitionDeg(0, 3)!!, 1e-9)
+            assertEquals(130 * 200, t.tpsLookup[200])
+        }
+        // a table at the right address that does not behave like a map is left out
+        val odd = fakeImage(0x10000, 0)
+        for (i in 0 until 256) odd[0xF49D + i] = (if (i >= 224) 120 else 30).toByte()   // most advance at the lowest RPM
+        val o = ChipImage.parse(odd, "odd.bin")!!
+        assertTrue(o.hasFuel)
+        assertFalse(o.hasIgnition)
+        assertEquals(null, o.ignitionDeg(3, 3))
+        // no lookup in the image: the sensor's usual characteristic stands in
+        val t = ChipImage.parse(fakeImage(0x10000, 0, withLookup = false), "x.bin")!!
+        assertEquals(MapTables.defaultLookup().toList(), t.tpsLookup.toList())
+    }
+
+    @Test fun damagedImagesAreNamedAsSuch() {
+        assertEquals(null, ChipImage.problem(fakeImage(0x10000, 0).also { it[0x9000] = 0 }))
+        assertTrue(ChipImage.problem(ByteArray(0x8000) { 0xFF.toByte() })!!.contains("blank"))
+        assertTrue(ChipImage.problem(ByteArray(1000))!!.contains("1000 bytes"))
+        // zeros turned into spaces, as happens when a binary is handled as text
+        val mangled = fakeImage(0x10000, 0).also { it[0x9000] = 0 }.map { if (it == 0.toByte()) 0x20.toByte() else it }.toByteArray()
+        assertTrue(ChipImage.problem(mangled)!!.contains("no zero bytes"))
+        assertEquals(null, ChipImage.parse(mangled, "mangled.bin"))
+    }
+
+    @Test fun thingsThatAreNotChipImagesAreRefused() {
+        assertEquals(null, ChipImage.parse(ByteArray(0x10000), "zeros.bin"))
+        assertEquals(null, ChipImage.parse(ByteArray(0x10000) { (it % 7).toByte() }, "noise.bin"))
+        assertEquals(null, ChipImage.parse(ByteArray(0x10000) { 0xFF.toByte() }, "blank.bin"))
+        assertEquals(null, ChipImage.parse(ByteArray(1234) { it.toByte() }, "short.bin"))
+        assertEquals(null, ChipImage.parse(fakeImage(0x10000, 40), "far.bin"))
+    }
+
+    @Test fun loadedTablesDriveTheGrid() {
+        try {
+            MapGrid.tables = ChipImage.parse(fakeImage(0x10000, 3), "test.bin")!!
+            assertEquals(15, MapGrid.rpmCell(9000))
+            assertEquals(0, MapGrid.rpmCell(1000))
+            assertEquals(7, MapGrid.rpmCell(5000))
+        } finally {
+            MapGrid.tables = MapTables.DEFAULT
+        }
+        assertEquals(8, MapGrid.rpmCell(5000))
+    }
+
+    @Test fun trackIsParsedFromALog() {
+        val sim = SimTrack()
+        val d = LiveData(6000, 2.3, 28.0, 747, 24, 85, 120, 13.9, 128, 0x06)
+        val lines = ArrayList<String>()
+        lines += CsvLog.HEADER
+        lines += CsvLog.row(0.0, d, PhoneData())                       // no fix yet
+        var t = 0.1
+        var p = sim.advance(6000, 0.5)
+        repeat(5) { lines += CsvLog.row(t, d, p); t += 0.06 }           // same fix on several rows
+        repeat(40) { p = sim.advance(6000, 0.5); lines += CsvLog.row(t, d, p); t += 0.5 }
+        t += 30.0                                                       // tunnel
+        repeat(10) { p = sim.advance(6000, 0.5); lines += CsvLog.row(t, d, p); t += 0.5 }
+        val pts = Track.parse(lines.asSequence())
+        assertEquals(51, pts.size)
+        assertEquals(6000, pts[0].rpm)
+        assertEquals(120.0, pts[0].kmh!!, 0.05)
+        assertTrue(pts.all { kotlin.math.abs(it.lat - 43.9975) < 0.01 && kotlin.math.abs(it.lon - 11.3719) < 0.01 })
+        val segs = Track.segments(pts)
+        assertEquals(2, segs.size)
+        assertEquals(41, segs[0].size)
+        assertTrue(Track.parse(sequenceOf("nonsense")).isEmpty())
+        assertTrue(Track.parse(emptySequence()).isEmpty())
+    }
+
+    @Test fun positionsAndInterpolationFollowTheBreakpoints() {
+        assertEquals(0.0, MapGrid.rpmPos(500), 1e-9)
+        assertEquals(0.5, MapGrid.rpmPos(1250), 1e-9)
+        assertEquals(10.5, MapGrid.rpmPos(6500), 1e-9)       // 6000 to 7000 is one cell
+        assertEquals(15.0, MapGrid.rpmPos(14000), 1e-9)
+        assertEquals(0.0, MapGrid.tpsPos(0), 1e-9)
+        assertEquals(15.0, MapGrid.tpsPos(255), 1e-9)
+        val plane = { r: Int, t: Int -> 10.0 * r + t }
+        assertEquals(10.0 * 3.25 + 7.5, MapGrid.bilinear(3.25, 7.5, plane), 1e-9)
+        assertEquals(150.0 + 15, MapGrid.bilinear(15.0, 15.0, plane), 1e-9)
+        assertEquals(0.0, MapGrid.bilinear(0.0, 0.0, plane), 1e-9)
+        val t = ChipImage.parse(fakeImage(0x10000, 0), "t.bin")!!
+        assertEquals(t.fuel(4, 9)!!.toDouble(), t.fuelAt(4.0, 9.0)!!, 1e-9)
+        assertEquals((t.fuel(4, 9)!! + t.fuel(5, 9)!!) / 2.0, t.fuelAt(4.5, 9.0)!!, 1e-9)
+        assertEquals(null, MapTables.DEFAULT.fuelAt(1.0, 1.0))
+    }
+
+    @Test fun cellMeansAverage() {
+        val m = CellMeans()
+        m.add(2, 1, 3.0)
+        m.add(2, 1, 5.0)
+        val s = m.snapshot()
+        assertEquals(4.0f, s[16 + 2], 1e-6f)
+        assertTrue(s[0].isNaN())
+        m.clear()
+        assertTrue(m.snapshot().all { it.isNaN() })
+    }
+
+    @Test fun sweepFindsSpikesButNotAHealthySweep() {
+        val clean = TpsSweep()
+        for (v in 8..230 step 3) clean.add(v)
+        for (v in 230 downTo 8 step 3) clean.add(v)
+        val c = clean.result()
+        assertEquals(0, c.spikes)
+        assertEquals(8, c.lowestRaw)
+        assertEquals(230, c.highestRaw)
+        assertTrue(c.reachedWideOpen && c.sweptEnough)
+
+        val worn = TpsSweep()
+        for (v in 8..230 step 3) worn.add(if (v == 101) 40 else if (v == 152) 250 else v)   // one dropout, one leap up
+        val w = worn.result()
+        assertEquals(2, w.spikes)
+
+        val quick = TpsSweep()                         // brisk sweep: the turn at the top is not a spike
+        for (v in 10..230 step 20) quick.add(v)
+        for (v in 210 downTo 10 step 20) quick.add(v)
+        assertEquals(0, quick.result().spikes)
+
+        val snapped = TpsSweep()                       // throttle whacked open: a big step, not a spike
+        repeat(20) { snapped.add(8) }
+        repeat(20) { snapped.add(230) }
+        assertEquals(0, snapped.result().spikes)
+        assertEquals(222, snapped.result().biggestStep)
+        assertEquals(0, TpsSweep().result().samples)
+    }
+
+    @Test fun logsAreComparedCellByCell() {
+        fun log(injMs: Double, adv: Double, water: Int, extraCell: Boolean): Sequence<String> {
+            val out = ArrayList<String>()
+            out += CsvLog.HEADER
+            repeat(10) { out += CsvLog.row(it * 0.07, LiveData(3000, injMs, adv, 747, 24, water, 60, 13.9, 128, 0x06), PhoneData()) }
+            repeat(3) { out += CsvLog.row(1 + it * 0.07, LiveData(7000, injMs, adv, 747, 24, water, 180, 13.9, 128, 0x06), PhoneData()) }   // too few to count
+            if (extraCell) repeat(10) { out += CsvLog.row(2 + it * 0.07, LiveData(9000, 6.0, 30.0, 747, 24, water, 220, 13.9, 128, 0x06), PhoneData()) }
+            repeat(4) { out += CsvLog.row(3 + it * 0.07, LiveData(0, 0.0, 0.0, 747, 24, water, 8, 12.5, 128, 0x04), PhoneData()) }           // engine off
+            return out.asSequence()
+        }
+        val a = LogCompare.cells(log(2.0, 20.0, 80, extraCell = false))!!
+        val b = LogCompare.cells(log(2.2, 22.5, 60, extraCell = true))!!
+        assertEquals(13, a.rows)
+        assertEquals(80.0, a.meanWaterC!!, 1e-9)
+        val cell = MapGrid.tpsCell(60) * 16 + MapGrid.rpmCell(3000)
+        assertEquals(10, a.count[cell])
+        assertEquals(2.0f, a.injMs[cell], 1e-3f)
+        val d = LogCompare.diff(a, b)
+        assertEquals(1, d.sharedCells)
+        assertEquals(10.0f, d.injPct[cell], 0.01f)
+        assertEquals(2.5f, d.advDeg[cell], 0.01f)
+        assertEquals(10.0, d.meanInjPct, 0.01)
+        assertEquals(255, d.injPct.count { it.isNaN() })
+        assertEquals(null, LogCompare.cells(sequenceOf("a,b,c")))
+        assertEquals(null, LogCompare.cells(emptySequence()))
+    }
+}

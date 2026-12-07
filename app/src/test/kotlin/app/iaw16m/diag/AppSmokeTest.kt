@@ -1,0 +1,132 @@
+package app.iaw16m.diag
+
+import android.app.Application
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import m16.core.SimEcu
+import m16.core.SimTrack
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * Starts the app the way a phone does and walks through it against the simulated ECU. Nothing
+ * here checks appearance; it exists to catch crashes before they reach a real device.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class AppSmokeTest {
+    @get:Rule val compose = createComposeRule()
+
+    private fun waitFor(what: String, timeoutMs: Long = 15_000, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!cond()) {
+            if (System.currentTimeMillis() > end) throw AssertionError("timed out waiting for $what")
+            Thread.sleep(50)
+        }
+    }
+
+    /** A session against the simulated ECU, engine running and wandering round the map, with made-up GPS. */
+    private fun connectSimulated(vm: DiagViewModel) {
+        val sim = SimEcu(lineEcho = true, testTimeScale = 0.3)
+        sim.powerOn()
+        sim.engineRunning = true
+        sim.riding = true
+        vm.connectForTest(sim, SimTrack()::advance)
+        waitFor("connection") { vm.ui.value.conn == Conn.CONNECTED && vm.ui.value.live != null }
+    }
+
+    @Test fun viewModelStarts() {
+        val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
+        assertEquals(Conn.DISCONNECTED, vm.ui.value.conn)
+        assertEquals(0, vm.ui.value.preset)
+    }
+
+    @Test fun sessionRecordsALog() {
+        val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
+        connectSimulated(vm)
+        vm.startRecording()
+        waitFor("rows in the log") { (vm.ui.value.rec?.rows ?: 0) > 20 }
+        vm.stopRecording()
+        val log = vm.ui.value.logs.first()
+        assertTrue(log.file.readLines().size > 20)
+        vm.openTrack(log)
+        waitFor("track") { vm.ui.value.track != null }
+        assertTrue(vm.ui.value.track!!.points.size >= 2)
+        vm.setPreset(2)
+        assertEquals(2, vm.ui.value.preset)
+        vm.startSweep(); Thread.sleep(600); vm.stopSweep()
+        assertNotNull(vm.ui.value.sweep)
+        vm.disconnect()
+        waitFor("disconnect") { vm.ui.value.conn == Conn.DISCONNECTED }
+    }
+
+    @Test fun everyScreenDraws() {
+        val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
+        compose.setContent { App(vm, onShareLog = {}, onRecord = { vm.startRecording() }, onShareFile = {}, onLoadChip = {}) }
+        compose.onNodeWithText("Connect").assertExists()
+        compose.onNodeWithText("Demo").assertDoesNotExist()
+        connectSimulated(vm)
+        compose.waitForIdle()
+        for (tab in listOf("Record", "Tests", "Log", "Live")) {
+            compose.onAllNodesWithText(tab, substring = true)[0].performClick()
+            compose.waitForIdle()
+        }
+        compose.onAllNodesWithText("Faults", substring = true)[0].performClick()
+        compose.waitForIdle()
+        // full-screen tools
+        compose.runOnUiThread { vm.showSurface(true) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Reset view").assertExists()
+        compose.runOnUiThread { vm.showSurface(false); vm.showThrottle(true) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Throttle setup").assertExists()
+        compose.runOnUiThread { vm.showThrottle(false) }
+        compose.waitForIdle()
+        vm.disconnect()
+    }
+
+    private fun recordOne(vm: DiagViewModel, rows: Int): LogFile {
+        val before = vm.ui.value.logs.map { it.name }.toSet()
+        Thread.sleep(1100)                                   // file names carry the second they were started
+        vm.startRecording()
+        waitFor("rows in the log") { (vm.ui.value.rec?.rows ?: 0) > rows }
+        vm.stopRecording()
+        return vm.ui.value.logs.first { it.name !in before }
+    }
+
+    @Test fun compareAndStreetMapScreensDraw() {
+        val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
+        compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = {}, onLoadChip = {}) }
+        connectSimulated(vm)
+        val first = recordOne(vm, 60)
+        val second = recordOne(vm, 60)
+        vm.pickCompare(first)
+        assertEquals(first.name, vm.ui.value.compareFirst)
+        vm.pickCompare(second)
+        waitFor("comparison or a reason there is none") { vm.ui.value.compare != null || vm.ui.value.notice != null }
+        compose.waitForIdle()
+        if (vm.ui.value.compare != null) {
+            compose.onNodeWithText("Compare logs").assertExists()
+            compose.runOnUiThread { vm.closeCompare() }
+            compose.waitForIdle()
+        }
+        vm.openTrack(second)
+        waitFor("track") { vm.ui.value.track != null }
+        compose.waitForIdle()
+        compose.onNodeWithText("Speed").assertExists()
+        compose.onNodeWithText("RPM").performClick()
+        compose.waitForIdle()
+        compose.runOnUiThread { vm.closeTrack() }
+        compose.waitForIdle()
+        vm.disconnect()
+    }
+}
