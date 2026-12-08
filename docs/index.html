@@ -79,9 +79,11 @@
           <div class="panel-head">
             <h2>Fuel map grid</h2>
             <div class="chips" id="gridChips" role="group" aria-label="Show in each cell"></div>
+            <div class="chips" id="viewChips" role="group" aria-label="Draw the grid as"></div>
           </div>
           <div class="grid-wrap">
             <canvas id="grid" aria-label="Sixteen by sixteen grid of fuel map cells. The table below lists the same data."></canvas>
+            <canvas id="surface" tabindex="0" hidden aria-label="The same grid drawn as a surface in three dimensions, height showing the value in each cell. Drag or use the arrow keys to turn it. The table below lists the same data."></canvas>
             <div id="tip" class="tip" hidden></div>
           </div>
           <div class="legend" id="gridLegend"></div>
@@ -92,7 +94,7 @@
               <option value="748">748</option>
               <option value="996">996</option>
             </select>
-            <span class="hint">Across: engine speed in thousands of rpm. Up: throttle opening in degrees. The ringed cell is where the cursor is.</span>
+            <span class="hint" id="gridHint"></span>
           </div>
           <details>
             <summary>Most used cells as a table</summary>

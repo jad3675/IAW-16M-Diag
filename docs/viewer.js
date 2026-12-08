@@ -23,6 +23,11 @@
     { key: 'meanAdv', label: 'Spark advance', unit: '°', digits: 1, note: 'average while in the cell' },
   ];
 
+  const GRID_VIEWS = [
+    { label: 'Flat', hint: 'Across: engine speed in thousands of rpm. Up: throttle opening in degrees. The ringed cell is where the cursor is.' },
+    { label: '3D', hint: 'Height and colour both show the value. Only cells this ride visited are drawn. Drag to turn it, double-click to put it back. The red needle is where the cursor is.' },
+  ];
+
   // One hue, light to dark, for "how much". Reversed on the dark surface so more is still more ink.
   const RAMP_LIGHT = ['#c3d8f0', '#9dbee5', '#6f9fd6', '#467fc3', '#2a62a8', '#17488a', '#0c3168'];
   const RAMP_DARK = ['#27507e', '#2f659f', '#3a7bbb', '#5593d0', '#7baee0', '#a6c8ec', '#d6e6f7'];
@@ -33,7 +38,7 @@
     log: null, name: '', sample: false,
     summary: null, cells: null, track: [],
     t0: 0, t1: 1, cursor: 0, pinned: false,
-    grid: '916', gridMode: 0, mapChannel: 0,
+    grid: '916', gridMode: 0, gridView: 0, mapChannel: 0,
   };
   let css = {};
   let map = null, mapLayers = null, mapMarker = null;
@@ -419,6 +424,15 @@
 
   function drawGrid() {
     if (!state.cells) return;
+    const solid = state.gridView === 1;
+    $('grid').hidden = solid; $('surface').hidden = !solid;
+    $('gridHint').textContent = GRID_VIEWS[state.gridView].hint;
+    const sc = solid ? drawSurface() : drawFlat();
+    $('gridLegend').innerHTML = '<span>' + num(sc.lo, sc.mode.digits) + '</span><span class="bar" style="background:linear-gradient(90deg,' +
+      ramp().join(',') + ')"></span><span>' + num(sc.hi, sc.mode.digits) + ' ' + sc.mode.unit + '</span><span>(' + sc.mode.note + ')</span>';
+  }
+
+  function drawFlat() {
     const { g, w, h } = setupCanvas($('grid'));
     const { cw, ch } = gridGeometry(w, h);
     const grid = Log.GRIDS[state.grid];
@@ -443,8 +457,161 @@
       g.lineWidth = 4.5; g.strokeStyle = css.ink; g.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
       g.lineWidth = 2.5; g.strokeStyle = css.mark; g.strokeRect(x + 0.5, y + 0.5, cw - 1, ch - 1);
     }
-    $('gridLegend').innerHTML = '<span>' + num(sc.lo, sc.mode.digits) + '</span><span class="bar" style="background:linear-gradient(90deg,' +
-      r.join(',') + ')"></span><span>' + num(sc.hi, sc.mode.digits) + ' ' + sc.mode.unit + '</span><span>(' + sc.mode.note + ')</span>';
+    return sc;
+  }
+
+  function cellTip(k) {
+    const grid = Log.GRIDS[state.grid], c = state.cells;
+    return '<b>' + grid.rpm[k % 16] + ' rpm, ' + grid.deg[k >> 4] + '° throttle</b><br>' + (c.count[k]
+      ? num(c.seconds[k], 1) + ' s here, ' + num((100 * c.seconds[k]) / (c.total || 1), 1) + '% of the ride<br>injector ' +
+        num(c.meanInj[k], 2) + ' ms, advance ' + num(c.meanAdv[k], 1) + '°'
+      : 'not visited in this log');
+  }
+
+  function placeTip(cv, x, y, html) {
+    const tip = $('tip');
+    tip.innerHTML = html; tip.hidden = false;
+    tip.style.left = Math.min(cv.clientWidth - tip.offsetWidth - 4, Math.max(4, x + 14)) + 'px';
+    tip.style.top = Math.max(4, y - tip.offsetHeight - 10) + 'px';
+  }
+
+  // ------------------------------------------------------------------ the grid as a surface
+
+  // Each cell is a point at its breakpoints, lifted by its value. Neighbouring visited cells are
+  // joined into a skin; a visited cell with no visited neighbours stands alone on a stem. The
+  // breakpoints are spaced evenly, as they are in the ECU's table, not by their rpm or degrees.
+  const HOME = { yaw: -0.62, pitch: 0.52 };
+  const view3d = { yaw: HOME.yaw, pitch: HOME.pitch };
+  const Z_MAX = 0.55;
+  let nodes3d = [];
+
+  function drawSurface() {
+    const { g, w, h } = setupCanvas($('surface'));
+    const grid = Log.GRIDS[state.grid], sc = gridScale(), r = ramp();
+    const cy = Math.cos(view3d.yaw), sy = Math.sin(view3d.yaw), cp = Math.cos(view3d.pitch), sp = Math.sin(view3d.pitch);
+    const S = Math.min((w - 96) / 1.42, (h - 80) / 1.45);
+    // sit the floor and the full height of the scale in the middle of the canvas
+    const ox = w / 2, oy = h / 2 + (S * (Z_MAX * cp)) / 2;
+    // d grows away from the viewer
+    const proj = (x, y, z) => { const yr = x * sy + y * cy; return { x: ox + S * (x * cy - y * sy), y: oy - S * (yr * sp + z * cp), d: yr }; };
+    const at = (i) => i / 15 - 0.5;
+    const line = (a, b) => { g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke(); };
+    const fracOf = (k) => {
+      const v = sc.a[k];
+      if (v !== v || (sc.mode.key === 'seconds' && v <= 0)) return NaN;
+      return Math.min(1, Math.max(0, sc.frac(v)));
+    };
+
+    // the floor
+    g.lineWidth = 1; g.strokeStyle = css.gridLine;
+    for (let i = 0; i < 16; i++) { line(proj(at(i), -0.5, 0), proj(at(i), 0.5, 0)); line(proj(-0.5, at(i), 0), proj(0.5, at(i), 0)); }
+    g.strokeStyle = css.rule;
+    [[-0.5, -0.5, 0.5, -0.5], [0.5, -0.5, 0.5, 0.5], [0.5, 0.5, -0.5, 0.5], [-0.5, 0.5, -0.5, -0.5]].forEach((e) => line(proj(e[0], e[1], 0), proj(e[2], e[3], 0)));
+
+    // a height scale standing on the far corner
+    const far = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].sort((a, b) => proj(b[0], b[1], 0).d - proj(a[0], a[1], 0).d)[0];
+    line(proj(far[0], far[1], 0), proj(far[0], far[1], Z_MAX));
+    g.font = '12px Barlow, system-ui, sans-serif'; g.fillStyle = css.ink2; g.textBaseline = 'middle';
+    [0, 0.5, 1].forEach((f) => {
+      const p = proj(far[0], far[1], f * Z_MAX);
+      const v = sc.mode.key === 'seconds' ? sc.hi * f * f : sc.lo + f * (sc.hi - sc.lo);
+      line({ x: p.x - 4, y: p.y }, { x: p.x + 4, y: p.y });
+      g.textAlign = 'left';
+      g.fillText(num(v, sc.mode.digits) + (f === 1 ? ' ' + sc.mode.unit : ''), p.x + 8, p.y);
+    });
+
+    // breakpoints along the two near edges
+    const yEdge = cy > 0 ? -0.5 : 0.5, xEdge = sy > 0 ? -0.5 : 0.5;
+    // pushed outwards by a fixed distance on screen, so they stay clear at any size or angle
+    const out = (x, y, dx, dy, px) => {
+      const a = proj(x, y, 0), b = proj(x + dx, y + dy, 0), n = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      return { x: a.x + ((b.x - a.x) / n) * px, y: a.y + ((b.y - a.y) / n) * px };
+    };
+    const every = S < 210 ? 5 : 3;
+    g.textAlign = 'center';
+    for (let i = 0; i < 16; i += every) {
+      let p = out(at(i), yEdge, 0, yEdge, 16);
+      g.fillText((grid.rpm[i] / 1000).toFixed(grid.rpm[i] % 1000 ? 1 : 0), p.x, p.y);
+      p = out(xEdge, at(i), xEdge, 0, 20);
+      g.fillText(String(grid.deg[i]), p.x, p.y);
+    }
+    g.fillStyle = css.ink;
+    let p = out(0, yEdge, 0, yEdge, 36); g.fillText('rpm × 1000', p.x, p.y);
+    p = out(xEdge, 0, xEdge, 0, 50); g.fillText('throttle, °', p.x, p.y);
+
+    // the skin
+    const f = new Float64Array(256), pt = new Array(256), joined = new Uint8Array(256);
+    for (let k = 0; k < 256; k++) { f[k] = fracOf(k); if (f[k] === f[k]) pt[k] = proj(at(k % 16), at(k >> 4), f[k] * Z_MAX); }
+    const items = [];
+    for (let t = 0; t < 15; t++) for (let rp = 0; rp < 15; rp++) {
+      const ks = [t * 16 + rp, t * 16 + rp + 1, (t + 1) * 16 + rp + 1, (t + 1) * 16 + rp].filter((k) => f[k] === f[k]);
+      if (ks.length < 3) continue;
+      let d = 0, m = 0;
+      ks.forEach((k) => { joined[k] = 1; d += pt[k].d; m += f[k]; });
+      items.push({ d: d / ks.length, ks, m: m / ks.length });
+    }
+    nodes3d = [];
+    for (let k = 0; k < 256; k++) {
+      if (f[k] !== f[k]) continue;
+      nodes3d.push({ k, x: pt[k].x, y: pt[k].y });
+      if (!joined[k]) items.push({ d: pt[k].d, k });
+    }
+    items.sort((a, b) => b.d - a.d);
+    g.lineJoin = 'round';
+    items.forEach((it) => {
+      if (it.ks) {
+        g.beginPath();
+        it.ks.forEach((k, i) => (i ? g.lineTo(pt[k].x, pt[k].y) : g.moveTo(pt[k].x, pt[k].y)));
+        g.closePath();
+        g.fillStyle = rampAt(r, Math.min(0.999, it.m)); g.fill();
+        g.lineWidth = 1; g.strokeStyle = css.face; g.stroke();
+      } else {
+        const k = it.k, foot = proj(at(k % 16), at(k >> 4), 0);
+        g.lineWidth = 1; g.strokeStyle = css.ink2; line(foot, pt[k]);
+        g.beginPath(); g.arc(pt[k].x, pt[k].y, 4, 0, 6.2832);
+        g.fillStyle = rampAt(r, Math.min(0.999, f[k])); g.fill();
+        g.lineWidth = 1.5; g.strokeStyle = css.face; g.stroke();
+      }
+    });
+
+    // where the cursor is: a needle from the floor up to the surface
+    const cell = state.cells.cellOf[state.cursor];
+    if (cell >= 0) {
+      const foot = proj(at(cell % 16), at(cell >> 4), 0);
+      const top = pt[cell] || foot;
+      g.lineWidth = 2; g.strokeStyle = css.needle; line(foot, top);
+      g.beginPath(); g.arc(top.x, top.y, 5, 0, 6.2832);
+      g.fillStyle = css.mark; g.fill();
+      g.lineWidth = 1.5; g.strokeStyle = css.ink; g.stroke();
+    }
+    return sc;
+  }
+
+  function wireSurface() {
+    const cv = $('surface');
+    let from = null;
+    const turn = (dyaw, dpitch) => {
+      view3d.yaw += dyaw;
+      view3d.pitch = Math.max(0.16, Math.min(1.2, view3d.pitch + dpitch));
+      drawGrid();
+    };
+    cv.addEventListener('pointerdown', (e) => { from = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); cv.classList.add('turning'); $('tip').hidden = true; });
+    cv.addEventListener('pointermove', (e) => {
+      if (!state.cells) return;
+      if (from) { turn((e.clientX - from.x) * 0.01, (e.clientY - from.y) * 0.008); from = { x: e.clientX, y: e.clientY }; return; }
+      let best = null, bd = 18 * 18;
+      nodes3d.forEach((n) => { const d = (n.x - e.offsetX) ** 2 + (n.y - e.offsetY) ** 2; if (d < bd) { bd = d; best = n; } });
+      if (best) placeTip(cv, e.offsetX, e.offsetY, cellTip(best.k)); else $('tip').hidden = true;
+    });
+    const stop = () => { from = null; cv.classList.remove('turning'); };
+    cv.addEventListener('pointerup', stop);
+    cv.addEventListener('pointercancel', stop);
+    cv.addEventListener('pointerleave', () => { $('tip').hidden = true; });
+    cv.addEventListener('dblclick', () => { view3d.yaw = HOME.yaw; view3d.pitch = HOME.pitch; drawGrid(); });
+    cv.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, 0.08], ArrowDown: [0, -0.08] }[e.key];
+      if (step) { e.preventDefault(); turn(step[0], step[1]); }
+    });
   }
 
   function wireGrid() {
@@ -454,15 +621,7 @@
       const { cw, ch } = gridGeometry(cv.clientWidth, cv.clientHeight);
       const rp = Math.floor((e.offsetX - GP.left) / cw), t = 15 - Math.floor((e.offsetY - GP.top) / ch);
       if (rp < 0 || rp > 15 || t < 0 || t > 15) { tip.hidden = true; return; }
-      const k = t * 16 + rp, grid = Log.GRIDS[state.grid], c = state.cells;
-      tip.innerHTML = '<b>' + grid.rpm[rp] + ' rpm, ' + grid.deg[t] + '° throttle</b><br>' + (c.count[k]
-        ? num(c.seconds[k], 1) + ' s here, ' + num((100 * c.seconds[k]) / (c.total || 1), 1) + '% of the ride<br>injector ' +
-          num(c.meanInj[k], 2) + ' ms, advance ' + num(c.meanAdv[k], 1) + '°'
-        : 'not visited in this log');
-      tip.hidden = false;
-      const left = Math.min(cv.clientWidth - tip.offsetWidth - 4, Math.max(4, e.offsetX + 14));
-      tip.style.left = left + 'px';
-      tip.style.top = Math.max(4, e.offsetY - tip.offsetHeight - 10) + 'px';
+      placeTip(cv, e.offsetX, e.offsetY, cellTip(t * 16 + rp));
     });
     cv.addEventListener('pointerleave', () => { tip.hidden = true; });
   }
@@ -511,6 +670,8 @@
     });
     chips($('mapChips'), MAP_CHANNELS, () => state.mapChannel, (i) => { state.mapChannel = i; drawTrack(); });
     chips($('gridChips'), GRID_MODES, () => state.gridMode, (i) => { state.gridMode = i; drawGrid(); });
+    chips($('viewChips'), GRID_VIEWS, () => state.gridView, (i) => { state.gridView = i; $('tip').hidden = true; drawGrid(); });
+    wireSurface();
     $('gridSelect').addEventListener('change', (e) => { state.grid = e.target.value; if (state.log) { recomputeCells(); drawGrid(); drawReadout(); } });
     wireTimeline(); wireGrid();
     new ResizeObserver(() => drawAll()).observe(document.body);

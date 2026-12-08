@@ -103,7 +103,8 @@ Load image**, then pick a 32 or 64 kB `.bin`.
 
 Recorded rides open on a big screen at <https://jad3675.github.io/IAW-16M-Diag/>. It shows the
 traces against time, the ride on a street map coloured by speed, engine speed or throttle, and
-where on the fuel map grid the engine spent its time, with one cursor tying the three together.
+where on the fuel map grid the engine spent its time, with one cursor tying the three together. The grid
+also turns into a 3D surface of time, injector time or spark advance per cell.
 
 It is a static page in `docs/`. The log is read by your own browser and is not uploaded anywhere;
 the map tiles from OpenStreetMap are the only thing it fetches. To try it without a bike, open

@@ -152,7 +152,11 @@ body.dragging .empty, body.dragging .columns { outline: 3px solid var(--needle);
 /* ---- grid ---- */
 
 .grid-wrap { position: relative; }
-#grid { display: block; width: 100%; aspect-ratio: 1.12; }
+#grid, #surface { display: block; width: 100%; aspect-ratio: 1.12; }
+#grid[hidden], #surface[hidden] { display: none; }
+#surface { cursor: grab; touch-action: none; }
+#surface.turning { cursor: grabbing; }
+.panel-head .chips + .chips { margin-left: auto; }
 .tip {
   position: absolute; z-index: 5; pointer-events: none;
   background: var(--ink); color: var(--face);
