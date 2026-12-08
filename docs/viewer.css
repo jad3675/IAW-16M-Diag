@@ -1,0 +1,179 @@
+/* The look comes from the bike's own paperwork and clocks: the white-faced tachometer with black
+   numerals and a red needle, and the workshop manual's bold italic headings on white paper. */
+
+@font-face { font-family: "Barlow"; font-weight: 400; src: url("fonts/Barlow-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Barlow"; font-weight: 500; src: url("fonts/Barlow-Medium.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Barlow"; font-weight: 600; src: url("fonts/Barlow-SemiBold.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Barlow Condensed"; font-weight: 600; font-style: italic; src: url("fonts/BarlowCondensed-SemiBoldItalic.ttf") format("truetype"); font-display: swap; }
+
+:root {
+  color-scheme: light dark;
+  --face: #ffffff;        /* instrument face */
+  --bench: #eef0f2;       /* page behind the panels */
+  --ink: #14171a;
+  --ink-2: #57606a;       /* secondary text */
+  --rule: #d3d8dd;
+  --needle: #d2201f;      /* cursor, primary action */
+  --needle-ink: #ffffff;
+  --mark: #f2c200;        /* selection ring */
+  --grid-line: #e4e7ea;
+  --empty-cell: #f1f3f5;
+  --redzone: rgba(210, 32, 31, 0.10);
+  --focus: #1f5fbf;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --face: #1a1d21;
+    --bench: #101214;
+    --ink: #e9ebed;
+    --ink-2: #9aa3ad;
+    --rule: #30363d;
+    --needle: #ff4b43;
+    --needle-ink: #14171a;
+    --mark: #f2c200;
+    --grid-line: #262b31;
+    --empty-cell: #22262b;
+    --redzone: rgba(255, 75, 67, 0.14);
+    --focus: #7fb0ee;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bench);
+  color: var(--ink);
+  font: 400 15px/1.5 "Barlow", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2 { font-family: "Barlow Condensed", "Barlow", sans-serif; font-style: italic; font-weight: 600; margin: 0; letter-spacing: 0; }
+h1 { font-size: 34px; line-height: 1; }
+h2 { font-size: 22px; line-height: 1.1; }
+
+a { color: inherit; }
+code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.92em; }
+
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* ---- header ---- */
+
+.top {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px;
+  padding: 18px 24px 14px;
+  background: var(--face);
+  border-bottom: 3px solid var(--ink);
+}
+.top .file { margin: 0; color: var(--ink-2); flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+button {
+  font: 500 15px/1 "Barlow", system-ui, sans-serif;
+  padding: 9px 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: 3px;
+  background: var(--face);
+  color: var(--ink);
+  cursor: pointer;
+}
+button:hover { background: var(--bench); }
+button.primary { background: var(--needle); border-color: var(--needle); color: var(--needle-ink); }
+button.primary:hover { filter: brightness(0.94); background: var(--needle); }
+
+/* ---- empty state ---- */
+
+main { padding: 20px 24px 8px; }
+
+.empty {
+  max-width: 62ch;
+  margin: 8vh auto;
+  padding: 28px 32px;
+  background: var(--face);
+  border: 2px dashed var(--rule);
+  border-radius: 4px;
+}
+.empty h2 { font-size: 30px; margin-bottom: 10px; }
+.empty p { margin: 0 0 10px; }
+body.dragging .empty, body.dragging .columns { outline: 3px solid var(--needle); outline-offset: 4px; }
+.error { color: var(--needle); font-weight: 500; }
+
+.note {
+  margin: 0 0 14px; padding: 8px 12px;
+  background: var(--face); border-left: 4px solid var(--mark);
+}
+
+/* ---- summary ---- */
+
+.summary { border-collapse: collapse; margin: 0 0 16px; width: 100%; background: var(--face); border: 1px solid var(--rule); }
+.summary tr { display: flex; flex-wrap: wrap; }
+.summary th, .summary td { padding: 9px 0 9px 14px; text-align: left; }
+.summary th { font-weight: 400; color: var(--ink-2); }
+.summary td { font-weight: 600; padding-left: 8px; padding-right: 18px; border-right: 1px solid var(--rule); }
+.summary td:last-child { border-right: 0; }
+
+/* ---- layout ---- */
+
+.columns { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(360px, 1fr); gap: 16px; align-items: start; }
+.side { display: grid; gap: 16px; min-width: 0; }
+@media (max-width: 1040px) { .columns { grid-template-columns: minmax(0, 1fr); } }
+
+.panel { background: var(--face); border: 1px solid var(--rule); padding: 14px 16px 12px; min-width: 0; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 8px; }
+.panel-head h2 { flex: 0 0 auto; }
+.hint { margin: 0; color: var(--ink-2); font-size: 13px; }
+
+/* ---- traces ---- */
+
+#timeline { display: block; width: 100%; height: 640px; cursor: crosshair; touch-action: none; }
+
+.readout { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--rule); min-height: 54px; }
+.readout div { min-width: 86px; }
+.readout dt { color: var(--ink-2); font-size: 13px; }
+.readout dd { margin: 0; font-weight: 600; font-size: 19px; line-height: 1.2; }
+.readout dd small { font-weight: 400; font-size: 13px; color: var(--ink-2); }
+
+/* ---- chips ---- */
+
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { padding: 5px 10px; font-size: 13px; border-width: 1px; border-color: var(--rule); }
+.chips button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--face); }
+
+/* ---- map ---- */
+
+.map { height: 340px; background: var(--empty-cell); border: 1px solid var(--rule); }
+.map .nogps { display: grid; place-items: center; height: 100%; color: var(--ink-2); padding: 0 24px; text-align: center; }
+.leaflet-container { font: inherit; }
+
+.legend { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; font-size: 13px; color: var(--ink-2); }
+.legend .bar { flex: 1 1 auto; height: 10px; border: 1px solid var(--rule); }
+
+/* ---- grid ---- */
+
+.grid-wrap { position: relative; }
+#grid { display: block; width: 100%; aspect-ratio: 1.12; }
+.tip {
+  position: absolute; z-index: 5; pointer-events: none;
+  background: var(--ink); color: var(--face);
+  padding: 6px 9px; border-radius: 3px; font-size: 13px; line-height: 1.35; white-space: nowrap;
+}
+.tip b { font-weight: 600; }
+.grid-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 2px 0 8px; font-size: 13px; }
+.grid-foot label { color: var(--ink-2); }
+select { font: inherit; padding: 4px 6px; border: 1px solid var(--rule); border-radius: 3px; background: var(--face); color: var(--ink); }
+
+details { border-top: 1px solid var(--rule); padding-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+.cells { border-collapse: collapse; width: 100%; margin-top: 8px; font-size: 14px; }
+.cells th, .cells td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid-line); }
+.cells th { font-weight: 500; color: var(--ink-2); }
+
+footer { padding: 6px 24px 28px; color: var(--ink-2); font-size: 13px; max-width: 90ch; }
+
+/* On a phone the summary reads as a two-column list, so a label never parts from its value. */
+@media (max-width: 700px) {
+  .summary tr { display: grid; grid-template-columns: auto 1fr; }
+  .summary th, .summary td { padding-top: 6px; padding-bottom: 6px; }
+  .summary td { border-right: 0; }
+}

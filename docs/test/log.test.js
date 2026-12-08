@@ -1,0 +1,45 @@
+// Run with: node docs/test/log.test.js
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const L = require('../log.js');
+
+const log = L.parse(fs.readFileSync(path.join(__dirname, '..', 'sample-ride.csv'), 'utf8'));
+assert(log && log.n > 5000, 'sample ride should parse');
+
+const s = L.summary(log);
+assert(Math.abs(s.rate - 15) < 0.1, 'sample rate ' + s.rate);
+assert(s.hasGps && s.kmh.max > 150 && s.rpm.max < 11000);
+
+const c = L.cells(log, L.GRIDS['916']);
+assert(Math.abs(c.total - s.running) < 0.5, 'time in cells should add up to running time');
+// The file's own cell columns were worked out on the same grid from the same raw readings, so
+// the viewer has to land every sample in the same cell.
+let differ = 0;
+for (let i = 0; i < log.n; i++) {
+  if (c.cellOf[i] >= 0 && log.cols.tps_cell[i] * 16 + log.cols.rpm_cell[i] !== c.cellOf[i]) differ++;
+}
+assert.strictEqual(differ, 0, differ + ' cells disagree with the file');
+assert.strictEqual(L.throttleDeg(8), 0);
+assert(Math.abs(L.throttleDeg(16) - 1.47) < 0.01 && Math.abs(L.throttleDeg(255) - 89.06) < 0.01);
+
+assert.strictEqual(L.indexAt(log, 0), 0);
+assert.strictEqual(L.indexAt(log, 1e9), log.n - 1);
+assert.strictEqual(L.indexAt(log, -5), 0);
+assert(L.track(log).length > 300);
+
+assert.strictEqual(L.nearest([1000, 1500, 2000], 1200), 0);
+assert.strictEqual(L.nearest([1000, 1500, 2000], 1300), 1);
+assert.strictEqual(L.nearest([1000, 1500, 2000], 9000), 2);
+
+assert.strictEqual(L.parse(''), null);
+assert.strictEqual(L.parse('a,b\n1,2'), null, 'not a log without time_s and rpm');
+const torn = L.parse('time_s,rpm,tps_deg\n0.0,1000,2.0\n0.1,1100,2.1\n0.');
+assert(torn.n === 2 || torn.n === 3, 'a recording cut off mid-line should still open');
+const noGps = L.parse('time_s,rpm,tps_deg,inj_ms,advance_deg\n0,1000,2,1.5,10\n0.1,1010,2,1.5,10\n');
+assert.strictEqual(L.track(noGps).length, 0);
+assert.strictEqual(L.summary(noGps).hasGps, false);
+const stopped = L.parse('time_s,rpm,tps_deg\n0,0,0\n0.1,0,0\n');
+assert.strictEqual(L.cells(stopped, L.GRIDS['916']).total, 0, 'a stopped engine fills no cells');
+
+console.log('log.js: all checks pass');

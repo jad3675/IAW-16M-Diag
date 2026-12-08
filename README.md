@@ -99,6 +99,20 @@ Load image**, then pick a 32 or 64 kB `.bin`.
 - A sweep test that flags readings jumping out and straight back, the mark of a worn sensor track or
   a poor connection.
 
+## Log viewer
+
+Recorded rides open on a big screen at <https://jad3675.github.io/IAW-16M-Diag/>. It shows the
+traces against time, the ride on a street map coloured by speed, engine speed or throttle, and
+where on the fuel map grid the engine spent its time, with one cursor tying the three together.
+
+It is a static page in `docs/`. The log is read by your own browser and is not uploaded anywhere;
+the map tiles from OpenStreetMap are the only thing it fetches. To try it without a bike, open
+<https://jad3675.github.io/IAW-16M-Diag/?sample>. That ride is invented by
+`tools/make_sample_log.py`, not measured.
+
+To run it locally: `python3 -m http.server --directory docs`. Its parser is checked by
+`node docs/test/log.test.js`.
+
 ## What you need
 
 - An Android phone or tablet, Android 8.0 or later, with USB host (OTG) support.
@@ -210,6 +224,9 @@ No code from other diagnostic tools is used here.
 
 The street map uses OpenStreetMap's public tile servers, which are meant for light use. A fork
 with many users should point at its own tile provider.
+
+The log viewer carries its own copies of [Leaflet](https://leafletjs.com) (BSD 2-Clause) and the
+Barlow typeface (SIL Open Font Licence); their licence files sit beside them in `docs/`.
 
 ## Licence
 
