@@ -443,4 +443,28 @@ class EcuTest {
         }
         assertEquals(Throttle.idleTargets.size, Throttle.idleTargets.map { it.model }.toSet().size)
     }
+
+    /**
+     * Connecting in the same instant the ignition comes on: the ECU's power-on bytes land in the
+     * middle of the handshake. This once made a single-wire cable look like it had no echo, after
+     * which every reading was the request byte coming back instead of the ECU's answer.
+     */
+    @Test fun echoIsJudgedCorrectlyWhenPowerOnBytesGetInTheWay() {
+        for (echo in listOf(true, false)) {
+            repeat(3) { attempt ->
+                val sim = SimEcu(lineEcho = echo, testTimeScale = 0.05)
+                sim.engineRunning = true
+                sim.powerOn()
+                Thread.sleep(attempt * 60L)              // 0, 60, 120 ms: before, during and just after the power-on bytes
+                val ecu = Ecu16M(sim)
+                ecu.connect(6_000, {})
+                assertEquals(echo, ecu.echo, "echo=$echo attempt=$attempt")
+                val d = ecu.readLive()
+                assertTrue(d.rpm in 1000..1200, "rpm ${d.rpm} with echo=$echo attempt=$attempt")
+                assertTrue(d.batteryV in 11.0..15.0, "battery ${d.batteryV}")
+                assertTrue(d.waterTempC in 0..120, "water ${d.waterTempC}")
+                assertTrue(ecu.readPartNumber().startsWith("16M"), ecu.readPartNumber())
+            }
+        }
+    }
 }

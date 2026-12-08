@@ -9,7 +9,7 @@ package m16.core
  * From then on a request is one byte (01h..30h) and the reply is one byte.
  *
  * On a single-wire K-line every byte the tester sends is also read back by the tester. Whether
- * that echo is present is detected during the handshake.
+ * that echo is present is detected straight after the handshake, from how the first requests behave.
  */
 class Ecu16M(
     private val t: Transport,
@@ -132,13 +132,17 @@ class Ecu16M(
         }
         log("TX @1200: ${INIT_BYTES.hex()}")
         sleep(150)
-        val back = t.read(8, 20)
-        echo = back.size >= 2 && INIT_BYTES.toList().containsAll(back.toList())
-        log("Handshake readback: ${if (back.isEmpty()) "nothing" else back.hex()} (line echo ${if (echo) "present" else "absent"})")
+        val back = t.read(16, 20)
+        log("Handshake readback: ${if (back.isEmpty()) "nothing" else back.hex()}")
         t.setBaud(BAUD_DIAG)
         sleep(40)
         t.purge()
-        return probe()
+        // What came back during the handshake cannot be trusted to show whether the line echoes:
+        // if the ignition was switched on a moment ago, the ECU's own power-on bytes are mixed in
+        // with it. So the question is settled afterwards, by watching how real requests behave.
+        val ok = probeUnknownEcho()
+        if (ok) log("Line echo ${if (echo) "present" else "absent"}")
+        return ok
     }
 
     private fun probe(): Boolean {
@@ -177,7 +181,8 @@ class Ecu16M(
             val onlyEchoes = (a[0].toInt() and 0xFF) == Var.BATTERY && b.size == 1 && (b[0].toInt() and 0xFF) == Var.WATER_TEMP
             if (b.size == 1 && !onlyEchoes) {
                 val c = ask(Var.BATTERY)
-                if (c.size == 1 && c[0] == a[0]) {
+                // the same value asked for twice should come back the same, give or take a count of drift
+                if (c.size == 1 && kotlin.math.abs((c[0].toInt() and 0xFF) - (a[0].toInt() and 0xFF)) <= 2) {
                     echo = false
                     return true
                 }

@@ -42,6 +42,11 @@ class AppSmokeTest {
         sim.riding = true
         vm.connectForTest(sim, SimTrack()::advance)
         waitFor("connection") { vm.ui.value.conn == Conn.CONNECTED && vm.ui.value.live != null }
+        // Connected is not enough: the numbers have to be the ECU's, not line noise taken at face value.
+        val d = vm.ui.value.live!!
+        assertTrue("rpm ${d.rpm}", d.rpm in 1000..11000)
+        assertTrue("battery ${d.batteryV}", d.batteryV in 11.0..15.0)
+        assertTrue("water ${d.waterTempC}", d.waterTempC in 0..120)
     }
 
     @Test fun viewModelStarts() {
