@@ -7,6 +7,11 @@
   const WORDS_PER_DEGREE = 409.6;
   // Where the stock firmware keeps things. Other builds sit a few bytes either side.
   const TPS_AXIS = 0xF07E, RPM_AXIS = 0xF0BE, FUEL_MAP = 0xF15E, SPARK_MAP = 0xF49D, SHIFT_RANGE = 16;
+  // The 748R family has an injection timing map where the others have the spark map, which sits 224 bytes on.
+  const SPARK_MAP_748R = 0xF57D;
+  // Relative to the fuel map, the same in every build looked at so far.
+  const SCALE_AFTER_FUEL = 0x100, VERT_AFTER_FUEL = 0x101, WARMUP_AFTER_FUEL = 0x231, TEMPS_BEFORE_FUEL = 0x40;
+  const STEP_MS = 0.002;       // the ECU counts injector time in steps of 2 microseconds
   const SUM_FROM = 0x8000, SUM_WORD = 0xFFAE;
   const MIN_SAMPLES = 5;       // fewer than this in a cell says nothing about the cell
   const WARM_C = 70;           // below this the ECU is still adding warm-up fuel
@@ -97,7 +102,29 @@
       for (let i = 0; i < N * N; i++) m[i] = u8(addr + (N - 1 - (i % N)) * N + (N - 1 - Math.floor(i / N)));
       return m;
     };
-    const fuel = table(FUEL_MAP + shift), sparkRaw = table(SPARK_MAP + shift);
+    const fuel = table(FUEL_MAP + shift);
+    let sparkRaw = table(SPARK_MAP + shift);
+    if (!(sparkRaw && looksLikeSpark(sparkRaw))) sparkRaw = table(SPARK_MAP_748R + shift);
+    const fuelOk = !!fuel && looksLikeFuel(fuel);
+    const at = FUEL_MAP + shift;
+    const scale = fuelOk ? u8(at + SCALE_AFTER_FUEL) : 0;
+    // The vertical cylinder's table: normally an offset per cell centred on 128, in fuel map counts.
+    // Some modified builds keep a complete second fuel map in the same place instead.
+    let vertMs = null, vertIsFullMap = false;
+    const vert = fuelOk && scale ? table(at + VERT_AFTER_FUEL) : null;
+    if (vert) {
+      let nearCentre = 0, nearFuel = 0;
+      for (let k = 0; k < N * N; k++) { nearCentre += Math.abs(vert[k] - 128); nearFuel += Math.abs(vert[k] - fuel[k]); }
+      vertIsFullMap = nearFuel < nearCentre;
+      vertMs = vert.map((v, k) => (vertIsFullMap ? v - fuel[k] : v - 128) * scale * STEP_MS);
+    }
+    const bytes16 = (addr) => (addr >= base && addr + N <= 0x10000 ? Array.from({ length: N }, (_, i) => u8(addr + i)) : null);
+    // Water temperature breakpoints (same unit as the diagnostic reading: degrees C plus 55) and the warm-up trim against them.
+    const temps = fuelOk ? bytes16(at - TEMPS_BEFORE_FUEL) : null;
+    const tempsOk = !!temps && temps.every((v, i) => i === 0 || v > temps[i - 1]);
+    const warm = fuelOk ? bytes16(at + WARMUP_AFTER_FUEL) : null;
+    const warmOk = tempsOk && !!warm && warm.every((v) => v >= 64 && v <= 255);
+    const start = tempsOk ? findStart(bytes, base) : null;
     const words = tpsStored.slice().reverse();
     let sum = 0;
     for (let a = Math.max(base, SUM_FROM); a < 0x10000; a += 2) sum = (sum + word(a)) & 0xFFFF;
@@ -107,10 +134,47 @@
       words,
       deg: words.map((w) => w / WORDS_PER_DEGREE),
       lookup: findLookup(bytes) || defaultLookup(),
-      fuel: fuel && looksLikeFuel(fuel) ? fuel : null,
+      fuel: fuelOk ? fuel : null,
+      scale,
+      // base injector time in ms, before any trim: table value x scale factor x 2 us
+      fuelMs: fuelOk && scale ? fuel.map((v) => v * scale * STEP_MS) : null,
+      vertMs, vertIsFullMap,
+      tempC: tempsOk ? temps.map((v) => v - 55) : null,
+      // multipliers on fuel: 1 means no change
+      warmup: warmOk ? warm.map((v) => v / 128) : null,
+      start,
       spark: sparkRaw && looksLikeSpark(sparkRaw) ? sparkRaw.map((v) => v / 2) : null,
       checksumOk: sum === word(SUM_WORD),
     };
+  }
+
+  /**
+   * Start enrichment: sixteen falling countdown breakpoints ending in zero, then a 16 x 16 table of
+   * multipliers (32 = no change), rows by water temperature and columns by countdown. Its address
+   * differs between builds, so it is found by that shape.
+   */
+  function findStart(b, base) {
+    const word = (a) => (b[a - base] << 8) | b[a - base + 1];
+    for (let a = Math.max(base, 0xF700); a < 0xFC00; a++) {
+      if (word(a + 30) !== 0 || word(a) > 0x7FFF || word(a) < 100) continue;
+      let ok = true;
+      for (let i = 0; i < N - 1 && ok; i++) ok = word(a + 2 * i) > word(a + 2 * i + 2);
+      if (!ok) continue;
+      const m = a + 32;
+      if (m + N * N > 0x10000) continue;
+      let sane = true, falls = 0;
+      for (let r = 0; r < N && sane; r++) {
+        for (let c = 0; c < N; c++) if (b[m - base + r * N + c] < 24) { sane = false; break; }
+        if (b[m - base + r * N] >= b[m - base + r * N + N - 1]) falls++;
+      }
+      if (!sane || falls < N - 1) continue;
+      return {
+        counts: Array.from({ length: N }, (_, i) => word(a + 2 * i)),
+        // [temperature row][countdown column], as multipliers
+        table: Array.from({ length: N }, (_, r) => Array.from({ length: N }, (_, c) => b[m - base + r * N + c] / 32)),
+      };
+    }
+    return null;
   }
 
   /** Where v sits along the breakpoints, in cells: 3.5 is halfway between the fourth and fifth. */
@@ -222,6 +286,10 @@
     const fuelPct = new Float64Array(N * N).fill(NaN), fuelDelta = new Float64Array(N * N).fill(NaN);
     const sparkDiff = new Float64Array(N * N).fill(NaN);
     const fuelB = a.fuel && b.fuel ? new Float64Array(N * N) : null, sparkB = a.spark && b.spark ? new Float64Array(N * N) : null;
+    // vertical cylinder offset, second minus first, in ms
+    const vertDiff = new Float64Array(N * N).fill(NaN);
+    let vertChanged = 0;
+    if (a.vertMs && b.vertMs) for (let k = 0; k < N * N; k++) { vertDiff[k] = at(b.vertMs, k) - a.vertMs[k]; if (Math.abs(vertDiff[k]) >= 0.005) vertChanged++; }
     let fuelChanged = 0, sparkChanged = 0;
     for (let k = 0; k < N * N; k++) {
       if (fuelB) {
@@ -236,7 +304,7 @@
         if (Math.abs(sparkDiff[k]) >= 0.25) sparkChanged++;
       }
     }
-    return { fuelPct, fuelDelta, sparkDiff, fuelB, sparkB, sameAxes, fuelChanged, sparkChanged };
+    return { fuelPct, fuelDelta, sparkDiff, vertDiff, fuelB, sparkB, sameAxes, fuelChanged, sparkChanged, vertChanged };
   }
 
   const api = { problem, parse, position, bilinear, compare, diff, defaultLookup, WORDS_PER_DEGREE };

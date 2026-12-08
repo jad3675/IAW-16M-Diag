@@ -28,8 +28,9 @@
       { key: 'meanAdv', label: 'Spark advance', unit: '°', digits: 1, note: 'average while in the cell' },
     ],
     [
-      { key: 'fuel', label: 'Fuel table', unit: '', digits: 0, note: 'the table\'s own units, 0 to 255' },
+      { key: 'fuelMs', label: 'Fuel table', unit: 'ms', digits: 2, note: 'injector time from the table alone, before any trim' },
       { key: 'spark', label: 'Spark table', unit: '°', digits: 1, note: 'degrees before top dead centre' },
+      { key: 'vertMs', label: 'Vertical offset', unit: 'ms', digits: 2, diverging: true, note: 'vertical cylinder\'s fuel over or under the horizontal\'s' },
     ],
     [
       { key: 'fuelPct', label: 'Fuel', unit: '%', digits: 1, diverging: true, note: 'injector time over or under the table\'s share' },
@@ -38,6 +39,7 @@
     [
       { key: 'fuelPct', label: 'Fuel', unit: '%', digits: 1, diverging: true, note: 'second chip over or under the first' },
       { key: 'sparkDiff', label: 'Spark', unit: '°', digits: 1, diverging: true, note: 'second chip minus the first' },
+      { key: 'vertDiff', label: 'Vertical offset', unit: 'ms', digits: 2, diverging: true, note: 'second chip minus the first' },
     ],
   ];
 
@@ -262,6 +264,7 @@
     [...sel.options].filter((o) => o.value === 'chip').forEach((o) => o.remove());
     if (state.chip) sel.add(new Option('from ' + state.chip.name, 'chip'), 0);
     sel.value = state.grid;
+    fillTempTables();
     $('chipDrop').hidden = !state.chip;
     $('chipDrop').textContent = state.chipB ? 'Close the first chip' : 'Close the chip image';
     $('chipSwap').hidden = $('chipBDrop').hidden = !state.chipB;
@@ -687,7 +690,8 @@
         : 'not visited in this log');
     }
     if (chip && (chip.fuel || chip.spark)) {
-      lines.push((state.pair ? 'first chip: ' : 'table: ') + [chip.fuel ? 'fuel ' + chip.fuel[k] : null, chip.spark ? 'spark ' + num(chip.spark[k], 1) + '°' : null].filter(Boolean).join(', '));
+      lines.push((state.pair ? 'first chip: ' : 'table: ') + [chip.fuel ? 'fuel ' + chip.fuel[k] + (chip.fuelMs ? ' (' + num(chip.fuelMs[k], 2) + ' ms)' : '') : null,
+        chip.spark ? 'spark ' + num(chip.spark[k], 1) + '°' : null, chip.vertMs ? 'vertical ' + signed(chip.vertMs[k], 2) + ' ms' : null].filter(Boolean).join(', '));
     }
     if (chip && state.pair) {
       const p = state.pair, b = state.chipB;
@@ -701,22 +705,48 @@
     return '<b>' + grid.rpm[k % 16] + ' rpm, ' + degLabel(grid.deg[k >> 4]) + '° throttle</b><br>' + lines.join('<br>');
   }
 
+  /** The chip's two temperature tables, which have no place on an rpm and throttle grid. */
+  function fillTempTables() {
+    const box = $('tempDetails'), a = state.chip, b = state.chipB;
+    box.hidden = !(a && a.tempC && (a.warmup || a.start));
+    if (box.hidden) return;
+    const cols = a.start ? [0, 2, 4, 6, 8] : [];
+    const both = (x, y, d) => (y === undefined || y === null || Math.abs(x - y) < 0.005 ? '×' + x.toFixed(d) : '×' + x.toFixed(d) + ' → ×' + y.toFixed(d));
+    $('tempHead').innerHTML = '<th scope="col">Water</th>' + (a.warmup ? '<th scope="col">Warm-up</th>' : '') +
+      cols.map((c, i) => '<th scope="col">' + (i ? 'Start, ' + a.start.counts[c] + ' left' : 'Start, at first') + '</th>').join('');
+    $('tempBody').innerHTML = a.tempC.map((t, r) => (t < -35 ? '' : '<tr><td>' + t + ' °C</td>' +
+      (a.warmup ? '<td>' + both(a.warmup[r], b && b.warmup ? b.warmup[r] : null, 2) + '</td>' : '') +
+      cols.map((c) => '<td>' + both(a.start.table[r][c], b && b.start ? b.start.table[r][c] : null, 2) + '</td>').join('') + '</tr>')).join('');
+    $('tempHint').textContent = 'Multipliers on fuel; ×1.00 is no change. ' +
+      (a.start ? 'Start enrichment runs down a countdown that begins near ' + a.start.counts[0] + ' when the engine fires and drops by one each time the ECU measures engine speed, about once per crank revolution. ' : '') +
+      (b ? 'Where the second chip differs, both are shown, first → second.' : '');
+  }
+
   /** Under the grid: how the comparison was made, and the cells standing furthest from the table. */
   function writeGridNote() {
     const note = $('gridNote');
-    note.hidden = state.source !== AGAINST && state.source !== PAIR;
+    const mode = modesOnOffer(state.source)[state.gridMode];
+    note.hidden = !mode || (state.source !== AGAINST && state.source !== PAIR && mode.key !== 'vertMs');
     if (note.hidden) return;
-    const mode = modesOnOffer(state.source)[state.gridMode], a = valuesFor(mode.key), grid = activeGrid();
+    const a = valuesFor(mode.key), grid = activeGrid();
+    if (state.source === CHIP) {
+      const flat = !a.some((v) => Math.abs(v) >= 0.005);
+      note.textContent = 'The vertical cylinder gets the horizontal cylinder\'s injector time plus this, cell by cell. ' +
+        (state.chip.vertIsFullMap ? 'This chip keeps a complete second fuel map for the vertical cylinder where the offset table normally sits; what is drawn is that map less the main one. ' : '') +
+        (flat ? 'Every cell is zero: on this chip both cylinders get the same fuel.' : '');
+      return;
+    }
     const top = Array.from({ length: 256 }, (_, k) => k).filter((k) => a[k] === a[k] && a[k] !== 0).sort((x, y) => Math.abs(a[y]) - Math.abs(a[x])).slice(0, 3)
-      .map((k) => signed(a[k], 1) + mode.unit + ' at ' + grid.rpm[k % 16] + ' rpm, ' + degLabel(grid.deg[k >> 4]) + '°');
+      .map((k) => signed(a[k], mode.digits) + (mode.unit === 'ms' ? ' ms' : mode.unit) + ' at ' + grid.rpm[k % 16] + ' rpm, ' + degLabel(grid.deg[k >> 4]) + '°');
     if (state.source === PAIR) {
-      const p = state.pair, n = mode.key === 'fuelPct' ? p.fuelChanged : p.sparkChanged;
+      const p = state.pair, n = mode.key === 'fuelPct' ? p.fuelChanged : mode.key === 'sparkDiff' ? p.sparkChanged : p.vertChanged;
       note.textContent = state.chipB.name + ' against ' + state.chip.name + ': ' +
-        (mode.key === 'fuelPct' ? 'fuel table values as a percentage over or under the first chip\'s.' : 'spark table values, second minus first, in degrees.') +
+        (mode.key === 'fuelPct' ? 'fuel table values as a percentage over or under the first chip\'s.' : mode.key === 'sparkDiff' ? 'spark table values, second minus first, in degrees.'
+          : 'the vertical cylinder\'s offset from the horizontal, second minus first, in milliseconds.') +
         ' Orange is more in the second chip, blue is less. ' +
         (n ? n + ' of 256 cells differ. Biggest: ' + top.join('; ') + '.' : 'The two tables are identical.') +
         (p.sameAxes ? '' : ' The chips have different breakpoints, so the second was read at the first chip\'s breakpoints the way the ECU reads between cells.') +
-        ' Only the two main tables are compared; a chip can also differ in its trims, limits and code.';
+        ' The warm-up and start enrichment tables are compared under the grid; a chip can also differ in its other trims, limits and code.';
       return;
     }
     const fit = state.cmp.fit, c = state.cmp;
@@ -726,7 +756,8 @@
     note.textContent = band + (state.sample ? 'The sample ride is invented and was not generated from this chip, so the differences below mean nothing. They are here to show the view. ' : '') + (mode.key === 'fuelPct'
       ? 'The table is in its own units and the log is in milliseconds, so a straight line was fitted through ' + fit.samples +
         (fit.warmOnly ? ' warm' : '') + ' samples: ' + fit.msPerCount.toFixed(4) + ' ms per table count, plus ' + fit.offsetMs.toFixed(2) +
-        ' ms. The line is the same whichever temperature is showing. Each cell shows how far it sits from that line. Orange is more fuel than the table\'s share, blue is less. Warm-up, air temperature, pressure and battery corrections all land in here.'
+        ' ms.' + (state.chip.scale ? ' The table alone would give ' + (state.chip.scale * 0.002).toFixed(4) + ' ms per count, so everything the ECU puts on top of it comes to a factor of ' +
+          (fit.msPerCount / (state.chip.scale * 0.002)).toFixed(2) + ' over this ride.' : '') + ' The line is the same whichever temperature is showing. Each cell shows how far it sits from that line. Orange is more fuel than the table\'s share, blue is less. Warm-up, air temperature, pressure and battery corrections all land in here.'
       : 'Each sample\'s logged advance, less what the table gives at that exact engine speed and throttle, averaged per cell. Orange is more advance than the table, blue is less.') +
       ' Cells with fewer than five samples are left out. Furthest from the table: ' + top.join('; ') + '.';
   }

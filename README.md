@@ -115,7 +115,12 @@ the map tiles from OpenStreetMap are the only thing it fetches. To try it withou
 It also opens a chip image (a 32K or 64K dump of the ECU's EPROM), the same way and just as
 privately, and then:
 
-- draws the chip's fuel and spark tables flat or in 3D, with a dot on every cell the ride used;
+- draws the chip's fuel and spark tables flat or in 3D, with a dot on every cell the ride used.
+  The fuel table is shown as injector time in milliseconds, using the chip's own scale factor;
+- draws the vertical cylinder's offset from the horizontal, in milliseconds, including on builds
+  that keep a complete second fuel map in its place;
+- lists the warm-up and start enrichment tables against water temperature, as multipliers on fuel;
+- reads 748R-family images, whose spark map sits further on than in the 916 and 996;
 - places samples on the chip's own breakpoints and throttle table instead of a built-in grid;
 - shows spark advance against the table: each sample's logged advance less what the table gives
   at that exact engine speed and throttle, averaged per cell;
@@ -124,8 +129,9 @@ privately, and then:
   by how far it sits from that line;
 - splits either comparison into cold and warm running (water under or over 70 °C), which pulls
   the warm-up enrichment out on its own;
-- with a second chip image open, shows what changed between the two: fuel as a percentage and
-  spark in degrees, second chip against first, with the ride's cells dotted on top;
+- with a second chip image open, shows what changed between the two: fuel as a percentage,
+  spark in degrees and vertical offset in milliseconds, second chip against first, with the
+  ride's cells dotted on top, and the temperature tables side by side;
 - says whether the image's checksum agrees with its contents, and refuses blank or text-damaged
   dumps with the reason.
 

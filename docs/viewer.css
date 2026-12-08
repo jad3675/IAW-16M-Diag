@@ -162,6 +162,9 @@ body.dragging .empty, body.dragging .columns { outline: 3px solid var(--needle);
 .chips[hidden] { display: none; }
 button.quiet { padding: 4px 9px; font-size: 13px; border-width: 1px; border-color: var(--rule); }
 #chipLine, #gridNote { margin: 4px 0 8px; }
+details[hidden] { display: none; }
+#tempHint { margin: 8px 0; }
+.cells td:first-child, .cells th:first-child { text-align: left; }
 /* a chip image with no log: the grid panel on its own */
 #loaded.chiponly .traces, #loaded.chiponly .summary, #loaded.chiponly section[aria-label="Road map"], #loaded.chiponly #cellDetails { display: none; }
 #loaded.chiponly .columns { grid-template-columns: minmax(0, 760px); }

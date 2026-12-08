@@ -17,6 +17,15 @@ function fakeImage(size, shift, withLookup = true) {
     put(0xF15E + shift + r * 16 + c, 200 - 10 * r - c);                       // falls with rpm row and throttle column
     put(0xF49D + shift + r * 16 + c, 2 * (40 - r));
   }
+  put(0xF25E + shift, 32);                                                    // scale factor
+  for (let i = 0; i < 256; i++) put(0xF25F + shift + i, 128);                 // vertical offset: none
+  put(0xF25F + shift, 138);                                                   // except ten counts more at top rpm, wide open
+  for (let i = 0; i < 16; i++) {
+    put(0xF11E + shift + i, 12 * i);                                          // water temperature breakpoints
+    put(0xF38F + shift + i, i < 10 ? 208 - 8 * i : 128);                      // warm-up trim, fading out
+    putWord(0xF8D1 + 2 * i, i < 15 ? 4000 - 250 * i : 0);                     // start countdown breakpoints
+    for (let c = 0; c < 16; c++) put(0xF8F1 + i * 16 + c, Math.max(32, 96 - 4 * i - 6 * c));
+  }
   if (withLookup) for (let i = 0; i < 256; i++) putWord(0xC100 + 2 * i, i * 130);
   for (let i = 0; i < 64; i++) put(0x9000 + i, 0);                            // real firmware always has zero bytes
   return img;
@@ -35,6 +44,35 @@ for (const [size, shift] of [[0x10000, 0], [0x10000, 3], [0x8000, -2]]) {
   assert.strictEqual(t.spark[3 * 16 + 0], 25);
   assert.strictEqual(t.lookup[200], 130 * 200);
   assert.strictEqual(t.checksumOk, false);
+}
+
+// scale, vertical offset, warm-up and start enrichment
+{
+  const c = C.parse(fakeImage(0x10000, 3), 'x.bin');
+  assert.strictEqual(c.scale, 32);
+  assert(Math.abs(c.fuelMs[15 * 16 + 15] - 200 * 32 * 0.002) < 1e-9);
+  assert(!c.vertIsFullMap);
+  assert(Math.abs(c.vertMs[15 * 16 + 15] - 10 * 32 * 0.002) < 1e-9 && c.vertMs[0] === 0);
+  assert.strictEqual(c.tempC[0], -55); assert.strictEqual(c.tempC[10], 65);
+  assert(Math.abs(c.warmup[0] - 208 / 128) < 1e-9 && c.warmup[12] === 1);
+  assert.strictEqual(c.start.counts[0], 4000); assert.strictEqual(c.start.counts[15], 0);
+  assert.strictEqual(c.start.table[0][0], 3); assert.strictEqual(c.start.table[15][15], 1);
+  // a complete second fuel map where the offset table sits is shown as its difference from the main map
+  const full = fakeImage(0x10000, 0);
+  for (let i = 0; i < 256; i++) full[0xF25F + i] = full[0xF15E + i];
+  full[0xF25F + 5] += 4;
+  const f = C.parse(full, 'full.bin');
+  assert(f.vertIsFullMap && Math.abs(Math.max(...f.vertMs) - 4 * 32 * 0.002) < 1e-9 && Math.min(...f.vertMs) === 0);
+  assert.strictEqual(C.diff(c, c).vertChanged, 0);
+}
+// the 748R family keeps its spark map 224 bytes further on
+{
+  const r = fakeImage(0x10000, 0);
+  const spark = r.slice(0xF49D, 0xF59D);
+  for (let i = 0; i < 256; i++) r[0xF49D + i] = 200;
+  for (let i = 0; i < 256; i++) r[0xF57D + i] = spark[i];
+  const c = C.parse(r, '748r.bin');
+  assert(c.spark && c.spark[3 * 16 + 15] === 40);
 }
 
 // a table at the right address that does not behave like one is left out
