@@ -111,8 +111,23 @@ the map tiles from OpenStreetMap are the only thing it fetches. To try it withou
 <https://jad3675.github.io/IAW-16M-Diag/?sample>. That ride is invented by
 `tools/make_sample_log.py`, not measured.
 
-To run it locally: `python3 -m http.server --directory docs`. Its parser is checked by
-`node docs/test/log.test.js`.
+It also opens a chip image (a 32K or 64K dump of the ECU's EPROM), the same way and just as
+privately, and then:
+
+- draws the chip's fuel and spark tables flat or in 3D, with a dot on every cell the ride used;
+- places samples on the chip's own breakpoints and throttle table instead of a built-in grid;
+- shows spark advance against the table: each sample's logged advance less what the table gives
+  at that exact engine speed and throttle, averaged per cell;
+- shows fuel against the table. The table is in its own units and the log is in milliseconds with
+  the ECU's corrections on top, so it fits a straight line through the ride and colours each cell
+  by how far it sits from that line;
+- says whether the image's checksum agrees with its contents, and refuses blank or text-damaged
+  dumps with the reason.
+
+This project ships no chip images and no table values. Bring your own.
+
+To run it locally: `python3 -m http.server --directory docs`. Its arithmetic is checked by
+`node docs/test/log.test.js` and `node docs/test/chip.test.js`.
 
 ## What you need
 

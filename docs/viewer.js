@@ -2,7 +2,7 @@
 // one cursor. Reading and arithmetic live in log.js.
 (function () {
   'use strict';
-  const Log = window.M16Log;
+  const Log = window.M16Log, Chip = window.M16Chip;
   const $ = (id) => document.getElementById(id);
 
   const TRACES = [
@@ -17,10 +17,23 @@
     { key: 'rpm', label: 'Engine speed', unit: 'rpm', digits: 0 },
     { key: 'tps_deg', label: 'Throttle', unit: '°', digits: 0 },
   ];
+  // What the grid can show, by where the numbers come from: the ride, the chip, or one against the other.
+  const RIDE = 0, CHIP = 1, AGAINST = 2;
+  const SOURCES = ['Ride', 'Chip', 'Ride against chip'];
   const GRID_MODES = [
-    { key: 'seconds', label: 'Time', unit: 's', digits: 1, note: 'square-root scale, so briefly visited cells still show' },
-    { key: 'meanInj', label: 'Injector time', unit: 'ms', digits: 2, note: 'average while in the cell' },
-    { key: 'meanAdv', label: 'Spark advance', unit: '°', digits: 1, note: 'average while in the cell' },
+    [
+      { key: 'seconds', label: 'Time', unit: 's', digits: 1, note: 'square-root scale, so briefly visited cells still show' },
+      { key: 'meanInj', label: 'Injector time', unit: 'ms', digits: 2, note: 'average while in the cell' },
+      { key: 'meanAdv', label: 'Spark advance', unit: '°', digits: 1, note: 'average while in the cell' },
+    ],
+    [
+      { key: 'fuel', label: 'Fuel table', unit: '', digits: 0, note: 'the table\'s own units, 0 to 255' },
+      { key: 'spark', label: 'Spark table', unit: '°', digits: 1, note: 'degrees before top dead centre' },
+    ],
+    [
+      { key: 'fuelPct', label: 'Fuel', unit: '%', digits: 1, diverging: true, note: 'injector time over or under the table\'s share' },
+      { key: 'sparkDiff', label: 'Spark', unit: '°', digits: 1, diverging: true, note: 'logged advance minus the table' },
+    ],
   ];
 
   const GRID_VIEWS = [
@@ -31,6 +44,9 @@
   // One hue, light to dark, for "how much". Reversed on the dark surface so more is still more ink.
   const RAMP_LIGHT = ['#c3d8f0', '#9dbee5', '#6f9fd6', '#467fc3', '#2a62a8', '#17488a', '#0c3168'];
   const RAMP_DARK = ['#27507e', '#2f659f', '#3a7bbb', '#5593d0', '#7baee0', '#a6c8ec', '#d6e6f7'];
+  // For "over or under": two hues either side of a neutral grey. Orange, not red, which is the cursor's.
+  const DIV_LIGHT = ['#17488a', '#467fc3', '#9dbee5', '#c6c9ce', '#f0b999', '#d9763f', '#a8440f'];
+  const DIV_DARK = ['#8fbcea', '#4a86c6', '#2c558a', '#4b4f58', '#8a4f2c', '#c9713a', '#f3ad7f'];
   // The road map is always drawn on light tiles, so its ramp starts further up to stay visible.
   const RAMP_MAP = ['#9cc3ee', '#6fa3df', '#4a84cc', '#2f68b3', '#1c4e95', '#0e3774', '#062552'];
 
@@ -38,7 +54,8 @@
     log: null, name: '', sample: false,
     summary: null, cells: null, track: [],
     t0: 0, t1: 1, cursor: 0, pinned: false,
-    grid: '916', gridMode: 0, gridView: 0, mapChannel: 0,
+    grid: '916', source: RIDE, gridMode: 0, gridView: 0, mapChannel: 0,
+    chip: null, chipGrid: null, cmp: null,
   };
   let css = {};
   let map = null, mapLayers = null, mapMarker = null;
@@ -87,10 +104,11 @@
     $('error').hidden = true;
     $('empty').hidden = true;
     $('loaded').hidden = false;
-    $('simNote').hidden = !sample;
-    $('fileName').textContent = name;
     fillSummary();
     recomputeCells();
+    if (state.chip) { state.source = sourcesOnOffer().includes(AGAINST) ? AGAINST : RIDE; state.gridMode = 0; }
+    showFiles();
+    refreshGridControls();
     buildMap();
     drawAll();
   }
@@ -113,9 +131,108 @@
     $('sumBattery').textContent = s.battery.count ? num(s.battery.min, 1) + ' to ' + num(s.battery.max, 1) + ' V' : 'none';
   }
 
+  const NO_LOG = { n: 0, t: new Float64Array(0), cols: { rpm: new Float64Array(0) } };
+  const activeGrid = () => (state.grid === 'chip' && state.chipGrid ? state.chipGrid : Log.GRIDS[state.grid]);
+  const degLabel = (v) => String(+v.toFixed(1));
+
   function recomputeCells() {
-    state.cells = Log.cells(state.log, Log.GRIDS[state.grid]);
+    state.cells = Log.cells(state.log || NO_LOG, activeGrid());
+    state.cmp = state.log && state.chip ? Chip.compare(state.log, state.chip) : null;
     fillCellTable();
+  }
+
+  // ------------------------------------------------------------------ chip image
+
+  function chipError(msg) {
+    if ($('loaded').hidden) { showError(msg); return; }
+    $('chipError').textContent = msg; $('chipError').hidden = false;
+  }
+
+  function openChip(bytes, name) {
+    const why = Chip.problem(bytes);
+    const chip = why ? null : Chip.parse(bytes, name);
+    if (!chip) {
+      chipError(name + ' cannot be used as a chip image: ' + (why || 'the fuel map breakpoints are not where 1.6M firmware keeps them') + '.');
+      return;
+    }
+    state.chip = chip;
+    state.chipGrid = { rpm: chip.rpm, deg: chip.deg, lookup: chip.lookup };
+    state.grid = 'chip';
+    $('error').hidden = true; $('chipError').hidden = true;
+    $('empty').hidden = true; $('loaded').hidden = false;
+    recomputeCells();
+    state.source = sourcesOnOffer().includes(AGAINST) ? AGAINST : CHIP;
+    state.gridMode = 0;
+    showFiles();
+    refreshGridControls();
+    readCss();
+    if (state.log) { drawTimeline(); drawReadout(); }
+    drawGrid();
+  }
+
+  function openChipFile(file) {
+    const reader = new FileReader();
+    reader.onload = () => openChip(new Uint8Array(reader.result), file.name);
+    reader.onerror = () => chipError('Could not read ' + file.name + '.');
+    reader.readAsArrayBuffer(file);
+  }
+
+  function closeChip() {
+    state.chip = null; state.chipGrid = null; state.cmp = null;
+    state.grid = '916'; state.source = RIDE; state.gridMode = 0;
+    $('chipError').hidden = true;
+    if (!state.log) { $('loaded').hidden = true; $('empty').hidden = false; showFiles(); return; }
+    recomputeCells(); showFiles(); refreshGridControls(); drawAll();
+  }
+
+  function showFiles() {
+    const names = [state.log ? state.name : null, state.chip ? state.chip.name : null].filter(Boolean);
+    $('fileName').textContent = names.length ? names.join(' with ') : 'No log open';
+    $('loaded').classList.toggle('chiponly', !state.log && !!state.chip);
+    $('simNote').hidden = !(state.log && state.sample);
+  }
+
+  const cmpHas = (key) => !!state.cmp && state.cmp[key].some((v) => v === v);
+  const modeOnOffer = (m) => (m.key === 'fuel' || m.key === 'spark' ? !!state.chip[m.key] : m.diverging ? cmpHas(m.key) : true);
+  const modesOnOffer = (src) => GRID_MODES[src].filter(modeOnOffer);
+  function sourcesOnOffer() {
+    const out = [];
+    if (state.log) out.push(RIDE);
+    if (state.chip && modesOnOffer(CHIP).length) out.push(CHIP);
+    if (state.log && state.chip && modesOnOffer(AGAINST).length) out.push(AGAINST);
+    return out;
+  }
+
+  /** Rebuilds the grid panel's switches for whatever is open now. */
+  function refreshGridControls() {
+    const offer = sourcesOnOffer();
+    if (!offer.includes(state.source)) { state.source = offer[0] === undefined ? RIDE : offer[0]; state.gridMode = 0; }
+    const box = $('sourceChips');
+    box.hidden = offer.length < 2;
+    chips(box, offer.map((id) => ({ label: SOURCES[id] })), () => offer.indexOf(state.source), (i) => {
+      state.source = offer[i]; state.gridMode = 0;
+      // the chip's tables only make sense on the chip's own breakpoints
+      if (state.source !== RIDE && state.grid !== 'chip') { state.grid = 'chip'; recomputeCells(); if (state.log) drawReadout(); }
+      refreshGridControls(); drawGrid();
+    });
+    const modes = offer.length ? modesOnOffer(state.source) : [];
+    if (state.gridMode >= modes.length) state.gridMode = 0;
+    chips($('gridChips'), modes, () => state.gridMode, (i) => { state.gridMode = i; drawGrid(); });
+
+    const sel = $('gridSelect');
+    [...sel.options].filter((o) => o.value === 'chip').forEach((o) => o.remove());
+    if (state.chip) sel.add(new Option('from ' + state.chip.name, 'chip'), 0);
+    sel.value = state.grid;
+    $('chipDrop').hidden = !state.chip;
+    const line = $('chipLine');
+    line.hidden = !state.chip;
+    if (state.chip) {
+      const c = state.chip, found = [c.fuel ? 'fuel' : null, c.spark ? 'spark' : null].filter(Boolean);
+      line.textContent = c.name + ': ' + c.size / 1024 + 'K image, ' +
+        (found.length ? found.join(' and ') + ' table' + (found.length > 1 ? 's' : '') + ' read' : 'breakpoints read, but no table passed the sanity check') +
+        (c.shift ? ', layout shifted ' + (c.shift > 0 ? '+' : '') + c.shift + ' bytes from the 996 firmware' : '') +
+        '. Its checksum ' + (c.checksumOk ? 'agrees with its contents.' : 'does not agree with its contents, which is usual for an edited chip and a warning sign for a stock one.');
+    }
   }
 
   // ------------------------------------------------------------------ traces
@@ -241,14 +358,14 @@
 
   function drawReadout() {
     const log = state.log, i = state.cursor, c = log.cols;
-    const grid = Log.GRIDS[state.grid];
+    const grid = activeGrid();
     const items = [['Time', clock(log.t[i]) + ' <small>' + (log.t[i] % 1).toFixed(2).slice(1) + '</small>']];
     for (const tr of activeTraces()) items.push([tr.label, num(c[tr.key][i], tr.digits) + ' <small>' + tr.unit + '</small>']);
     if (c.rpm_per_kmh && c.rpm_per_kmh[i] === c.rpm_per_kmh[i]) items.push(['Engine speed per km/h', num(c.rpm_per_kmh[i], 1)]);
     if (c.water_c) items.push(['Water', num(c.water_c[i], 0) + ' <small>°C</small>']);
     if (c.battery_v) items.push(['Battery', num(c.battery_v[i], 2) + ' <small>V</small>']);
     const cell = state.cells.cellOf[i];
-    items.push(['Map cell', cell < 0 ? 'engine stopped' : grid.rpm[cell % 16] + ' <small>rpm</small> ' + grid.deg[cell >> 4] + '<small>°</small>']);
+    items.push(['Map cell', cell < 0 ? 'engine stopped' : grid.rpm[cell % 16] + ' <small>rpm</small> ' + degLabel(grid.deg[cell >> 4]) + '<small>°</small>']);
     $('readout').innerHTML = items.map(([k, v]) => '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>').join('');
   }
 
@@ -406,8 +523,14 @@
   }
 
   function gridScale() {
-    const mode = GRID_MODES[state.gridMode];
-    const a = state.cells[mode.key];
+    const mode = modesOnOffer(state.source)[state.gridMode];
+    const a = state.source === CHIP ? state.chip[mode.key] : state.source === AGAINST ? state.cmp[mode.key] : state.cells[mode.key];
+    if (mode.diverging) {
+      let m = 0;
+      for (let k = 0; k < a.length; k++) if (a[k] === a[k] && Math.abs(a[k]) > m) m = Math.abs(a[k]);
+      if (!(m > 0)) m = 1;
+      return { mode, a, lo: -m, hi: m, frac: (v) => (v + m) / (2 * m), ramp: css.dark ? DIV_DARK : DIV_LIGHT };
+    }
     let lo = Infinity, hi = -Infinity;
     for (let k = 0; k < a.length; k++) {
       const v = a[k];
@@ -419,25 +542,28 @@
       if (mode.key === 'seconds') return Math.sqrt(Math.max(0, v) / hi);
       return (v - lo) / (hi - lo);
     };
-    return { mode, a, lo: mode.key === 'seconds' ? 0 : lo, hi, frac };
+    return { mode, a, lo: mode.key === 'seconds' ? 0 : lo, hi, frac, ramp: ramp() };
   }
 
   function drawGrid() {
-    if (!state.cells) return;
+    if (!state.cells || !(state.log || state.chip)) return;
     const solid = state.gridView === 1;
     $('grid').hidden = solid; $('surface').hidden = !solid;
-    $('gridHint').textContent = GRID_VIEWS[state.gridView].hint;
+    $('gridHint').textContent = GRID_VIEWS[state.gridView].hint.replace('Only cells this ride visited are drawn. ', state.source === CHIP ? '' : 'Only cells this ride visited are drawn. ')
+      .replace(/ The (ringed cell|red needle) is where the cursor is\./, state.log ? '$&' : '');
+    writeGridNote();
     const sc = solid ? drawSurface() : drawFlat();
     $('gridLegend').innerHTML = '<span>' + num(sc.lo, sc.mode.digits) + '</span><span class="bar" style="background:linear-gradient(90deg,' +
-      ramp().join(',') + ')"></span><span>' + num(sc.hi, sc.mode.digits) + ' ' + sc.mode.unit + '</span><span>(' + sc.mode.note + ')</span>';
+      sc.ramp.join(',') + ')"></span><span>' + num(sc.hi, sc.mode.digits) + ' ' + sc.mode.unit + '</span><span>(' + sc.mode.note +
+      (state.source === CHIP && state.log ? '; dots mark the cells this ride used' : '') + ')</span>';
   }
 
   function drawFlat() {
     const { g, w, h } = setupCanvas($('grid'));
     const { cw, ch } = gridGeometry(w, h);
-    const grid = Log.GRIDS[state.grid];
+    const grid = activeGrid();
     const sc = gridScale();
-    const r = ramp();
+    const r = sc.ramp;
     for (let t = 0; t < 16; t++) for (let rp = 0; rp < 16; rp++) {
       const v = sc.a[t * 16 + rp];
       const has = v === v && !(sc.mode.key === 'seconds' && v <= 0);
@@ -447,9 +573,10 @@
     }
     g.font = '12px Barlow, system-ui, sans-serif'; g.fillStyle = css.ink2; g.textBaseline = 'middle';
     g.textAlign = 'right';
-    for (let t = 0; t < 16; t++) g.fillText(String(grid.deg[t]), GP.left - 6, GP.top + (15 - t) * ch + ch / 2);
+    for (let t = 0; t < 16; t++) g.fillText(degLabel(grid.deg[t]), GP.left - 6, GP.top + (15 - t) * ch + ch / 2);
     g.textAlign = 'center';
     for (let rp = 0; rp < 16; rp += 2) g.fillText((grid.rpm[rp] / 1000).toFixed(grid.rpm[rp] % 1000 ? 1 : 0), GP.left + rp * cw + cw / 2, h - GP.bottom + 12);
+    if (state.source === CHIP) usedDots(g, (k) => ({ x: GP.left + (k % 16) * cw + cw / 2, y: GP.top + (15 - (k >> 4)) * ch + ch / 2 }));
     // where the cursor is: a yellow ring with a dark edge, readable on any cell colour
     const cell = state.cells.cellOf[state.cursor];
     if (cell >= 0) {
@@ -460,12 +587,54 @@
     return sc;
   }
 
+  /** A dot on every cell the ride spent time in, for reading a chip table against where you actually ride. */
+  function usedDots(g, where) {
+    if (!state.log) return;
+    for (let k = 0; k < 256; k++) {
+      if (!state.cells.count[k]) continue;
+      const p = where(k);
+      if (!p) continue;
+      g.beginPath(); g.arc(p.x, p.y, 2.6, 0, 6.2832);
+      g.fillStyle = css.ink; g.fill();
+      g.lineWidth = 1; g.strokeStyle = css.face; g.stroke();
+    }
+  }
+
+  const signed = (v, d) => (v === v ? (v > 0 ? '+' : '') + v.toFixed(d) : 'too few samples');
+
   function cellTip(k) {
-    const grid = Log.GRIDS[state.grid], c = state.cells;
-    return '<b>' + grid.rpm[k % 16] + ' rpm, ' + grid.deg[k >> 4] + '° throttle</b><br>' + (c.count[k]
-      ? num(c.seconds[k], 1) + ' s here, ' + num((100 * c.seconds[k]) / (c.total || 1), 1) + '% of the ride<br>injector ' +
-        num(c.meanInj[k], 2) + ' ms, advance ' + num(c.meanAdv[k], 1) + '°'
-      : 'not visited in this log');
+    const grid = activeGrid(), c = state.cells, chip = state.grid === 'chip' ? state.chip : null, lines = [];
+    if (state.log) {
+      lines.push(c.count[k]
+        ? num(c.seconds[k], 1) + ' s here, ' + num((100 * c.seconds[k]) / (c.total || 1), 1) + '% of the ride<br>injector ' +
+          num(c.meanInj[k], 2) + ' ms, advance ' + num(c.meanAdv[k], 1) + '°'
+        : 'not visited in this log');
+    }
+    if (chip && (chip.fuel || chip.spark)) {
+      lines.push('table: ' + [chip.fuel ? 'fuel ' + chip.fuel[k] : null, chip.spark ? 'spark ' + num(chip.spark[k], 1) + '°' : null].filter(Boolean).join(', '));
+    }
+    if (chip && state.cmp && c.count[k]) {
+      const fp = state.cmp.fuelPct[k], sd = state.cmp.sparkDiff[k];
+      lines.push('against the table: fuel ' + signed(fp, 1) + (fp === fp ? '%' : '') + ', spark ' + signed(sd, 1) + (sd === sd ? '°' : ''));
+    }
+    return '<b>' + grid.rpm[k % 16] + ' rpm, ' + degLabel(grid.deg[k >> 4]) + '° throttle</b><br>' + lines.join('<br>');
+  }
+
+  /** Under the grid: how the comparison was made, and the cells standing furthest from the table. */
+  function writeGridNote() {
+    const note = $('gridNote');
+    note.hidden = state.source !== AGAINST;
+    if (note.hidden) return;
+    const mode = modesOnOffer(AGAINST)[state.gridMode], a = state.cmp[mode.key], grid = activeGrid();
+    const top = Array.from({ length: 256 }, (_, k) => k).filter((k) => a[k] === a[k]).sort((x, y) => Math.abs(a[y]) - Math.abs(a[x])).slice(0, 3)
+      .map((k) => signed(a[k], 1) + mode.unit + ' at ' + grid.rpm[k % 16] + ' rpm, ' + degLabel(grid.deg[k >> 4]) + '°');
+    const fit = state.cmp.fit;
+    note.textContent = (state.sample ? 'The sample ride is invented and was not generated from this chip, so the differences below mean nothing. They are here to show the view. ' : '') + (mode.key === 'fuelPct'
+      ? 'The table is in its own units and the log is in milliseconds, so a straight line was fitted through ' + fit.samples +
+        (fit.warmOnly ? ' warm' : '') + ' samples: ' + fit.msPerCount.toFixed(4) + ' ms per table count, plus ' + fit.offsetMs.toFixed(2) +
+        ' ms. Each cell shows how far it sits from that line. Orange is more fuel than the table\'s share, blue is less. Warm-up, air temperature, pressure and battery corrections all land in here.'
+      : 'Each sample\'s logged advance, less what the table gives at that exact engine speed and throttle, averaged per cell. Orange is more advance than the table, blue is less.') +
+      ' Cells with fewer than five samples are left out. Furthest from the table: ' + top.join('; ') + '.';
   }
 
   function placeTip(cv, x, y, html) {
@@ -487,7 +656,7 @@
 
   function drawSurface() {
     const { g, w, h } = setupCanvas($('surface'));
-    const grid = Log.GRIDS[state.grid], sc = gridScale(), r = ramp();
+    const grid = activeGrid(), sc = gridScale(), r = sc.ramp;
     const cy = Math.cos(view3d.yaw), sy = Math.sin(view3d.yaw), cp = Math.cos(view3d.pitch), sp = Math.sin(view3d.pitch);
     const S = Math.min((w - 96) / 1.42, (h - 80) / 1.45);
     // sit the floor and the full height of the scale in the middle of the canvas
@@ -533,11 +702,18 @@
       let p = out(at(i), yEdge, 0, yEdge, 16);
       g.fillText((grid.rpm[i] / 1000).toFixed(grid.rpm[i] % 1000 ? 1 : 0), p.x, p.y);
       p = out(xEdge, at(i), xEdge, 0, 20);
-      g.fillText(String(grid.deg[i]), p.x, p.y);
+      g.fillText(degLabel(grid.deg[i]), p.x, p.y);
     }
     g.fillStyle = css.ink;
     let p = out(0, yEdge, 0, yEdge, 36); g.fillText('rpm × 1000', p.x, p.y);
     p = out(xEdge, 0, xEdge, 0, 50); g.fillText('throttle, °', p.x, p.y);
+
+    if (sc.mode.diverging) {
+      // where "same as the table" sits
+      g.save(); g.setLineDash([4, 4]); g.strokeStyle = css.ink2;
+      [[-0.5, -0.5, 0.5, -0.5], [0.5, -0.5, 0.5, 0.5], [0.5, 0.5, -0.5, 0.5], [-0.5, 0.5, -0.5, -0.5]].forEach((e) => line(proj(e[0], e[1], Z_MAX / 2), proj(e[2], e[3], Z_MAX / 2)));
+      g.restore();
+    }
 
     // the skin
     const f = new Float64Array(256), pt = new Array(256), joined = new Uint8Array(256);
@@ -573,6 +749,8 @@
         g.lineWidth = 1.5; g.strokeStyle = css.face; g.stroke();
       }
     });
+
+    if (state.source === CHIP) usedDots(g, (k) => pt[k]);
 
     // where the cursor is: a needle from the floor up to the surface
     const cell = state.cells.cellOf[state.cursor];
@@ -627,10 +805,10 @@
   }
 
   function fillCellTable() {
-    const c = state.cells, grid = Log.GRIDS[state.grid];
+    const c = state.cells, grid = activeGrid();
     const order = Array.from({ length: 256 }, (_, k) => k).filter((k) => c.count[k]).sort((a, b) => c.seconds[b] - c.seconds[a]).slice(0, 12);
     $('cellTable').tBodies[0].innerHTML = order.map((k) =>
-      '<tr><td>' + grid.rpm[k % 16] + ' rpm</td><td>' + grid.deg[k >> 4] + '°</td><td>' + num(c.seconds[k], 1) + ' s</td><td>' +
+      '<tr><td>' + grid.rpm[k % 16] + ' rpm</td><td>' + degLabel(grid.deg[k >> 4]) + '°</td><td>' + num(c.seconds[k], 1) + ' s</td><td>' +
       num((100 * c.seconds[k]) / (c.total || 1), 1) + '%</td><td>' + num(c.meanInj[k], 2) + ' ms</td><td>' + num(c.meanAdv[k], 1) + '°</td></tr>').join('');
   }
 
@@ -647,8 +825,8 @@
   }
 
   function drawAll() {
-    if (!state.log) return;
     readCss();
+    if (!state.log) { if (state.chip) drawGrid(); return; }
     drawTimeline(); drawReadout(); drawGrid();
   }
 
@@ -666,13 +844,22 @@
     window.addEventListener('drop', (e) => {
       e.preventDefault(); document.body.classList.remove('dragging');
       const f = e.dataTransfer && e.dataTransfer.files[0];
-      if (f) openFile(f);
+      if (!f) return;
+      // a chip image is known by its size, whatever it is called
+      if (!/\.csv$/i.test(f.name) && (f.size === 0x8000 || f.size === 0x10000 || /\.bin$/i.test(f.name))) openChipFile(f); else openFile(f);
     });
     chips($('mapChips'), MAP_CHANNELS, () => state.mapChannel, (i) => { state.mapChannel = i; drawTrack(); });
-    chips($('gridChips'), GRID_MODES, () => state.gridMode, (i) => { state.gridMode = i; drawGrid(); });
+    $('chipBtn').addEventListener('click', () => $('chipInput').click());
+    $('chipInput').addEventListener('change', (e) => { if (e.target.files[0]) openChipFile(e.target.files[0]); e.target.value = ''; });
+    $('chipDrop').addEventListener('click', closeChip);
     chips($('viewChips'), GRID_VIEWS, () => state.gridView, (i) => { state.gridView = i; $('tip').hidden = true; drawGrid(); });
     wireSurface();
-    $('gridSelect').addEventListener('change', (e) => { state.grid = e.target.value; if (state.log) { recomputeCells(); drawGrid(); drawReadout(); } });
+    $('gridSelect').addEventListener('change', (e) => {
+      if (e.target.value !== 'chip' && !state.log) { e.target.value = 'chip'; return; }
+      state.grid = e.target.value;
+      if (state.grid !== 'chip' && state.source !== RIDE) { state.source = RIDE; state.gridMode = 0; }
+      recomputeCells(); refreshGridControls(); drawGrid(); if (state.log) drawReadout();
+    });
     wireTimeline(); wireGrid();
     new ResizeObserver(() => drawAll()).observe(document.body);
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawAll);
@@ -682,6 +869,6 @@
   }
 
   // exposed so the page can be driven from a test
-  window.M16Viewer = { state, open, setCursor };
+  window.M16Viewer = { state, open, openChip, setCursor };
   init();
 })();

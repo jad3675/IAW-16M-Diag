@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>16M log viewer</title>
-<meta name="description" content="Open a ride log recorded by the 16M Diag app: traces, road map and fuel map grid, side by side. The file stays on your computer.">
+<meta name="description" content="Open a ride log recorded by the 16M Diag app, and a 1.6M chip image to set it against: traces, road map and fuel map grid, side by side. The files stay on your computer.">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="viewer.css">
@@ -16,8 +16,10 @@
   <p class="file" id="fileName">No log open</p>
   <div class="actions">
     <button type="button" id="openBtn" class="primary">Open a log</button>
+    <button type="button" id="chipBtn">Open a chip image</button>
     <button type="button" id="sampleBtn">Load the sample ride</button>
     <input type="file" id="fileInput" accept=".csv,text/csv" hidden>
+    <input type="file" id="chipInput" accept=".bin,application/octet-stream" hidden>
   </div>
 </header>
 
@@ -29,8 +31,12 @@
       The file is read here in your browser and is not uploaded anywhere.
     </p>
     <p>
-      No log to hand? The sample ride is six minutes of invented data round an invented loop,
+      No log to hand? The sample ride is nine minutes of invented data round an invented loop,
       enough to try every view.
+    </p>
+    <p>
+      A chip image (a 32K or 64K <code>.bin</code> read from the ECU's EPROM) opens the same way.
+      Its fuel and spark tables are drawn on their own, or set against a log. It is not uploaded either.
     </p>
     <p id="error" class="error" role="alert" hidden></p>
   </section>
@@ -78,6 +84,7 @@
         <section class="panel" aria-label="Fuel map grid">
           <div class="panel-head">
             <h2>Fuel map grid</h2>
+            <div class="chips" id="sourceChips" role="group" aria-label="Show values from" hidden></div>
             <div class="chips" id="gridChips" role="group" aria-label="Show in each cell"></div>
             <div class="chips" id="viewChips" role="group" aria-label="Draw the grid as"></div>
           </div>
@@ -94,9 +101,13 @@
               <option value="748">748</option>
               <option value="996">996</option>
             </select>
+            <button type="button" id="chipDrop" class="quiet" hidden>Close the chip image</button>
             <span class="hint" id="gridHint"></span>
           </div>
-          <details>
+          <p class="hint" id="chipLine" hidden></p>
+          <p class="hint" id="gridNote" hidden></p>
+          <p class="error" id="chipError" role="alert" hidden></p>
+          <details id="cellDetails">
             <summary>Most used cells as a table</summary>
             <table class="cells" id="cellTable">
               <thead><tr><th scope="col">Engine speed</th><th scope="col">Throttle</th><th scope="col">Time</th><th scope="col">Share</th><th scope="col">Injector</th><th scope="col">Advance</th></tr></thead>
@@ -112,13 +123,14 @@
 <footer>
   <p>
     Part of <a href="https://github.com/jad3675/IAW-16M-Diag">IAW-16M-Diag</a>.
-    This page has no server side: your log is opened by your own browser and goes nowhere.
+    This page has no server side: your log, and your chip image if you open one, are read by your own browser and go nowhere.
     Map tiles come from OpenStreetMap, which is the only outside request it makes.
   </p>
 </footer>
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="log.js"></script>
+<script src="chip.js"></script>
 <script src="viewer.js"></script>
 </body>
 </html>

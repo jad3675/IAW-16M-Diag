@@ -125,7 +125,11 @@
       if (!(c.rpm[i] > 0)) continue;
       // The raw sensor reading gives the exact angle the ECU used. The degrees column is the same
       // thing rounded to a tenth for reading, which can tip a borderline sample into the next cell.
-      let deg = c.tps_raw && c.tps_raw[i] === c.tps_raw[i] ? throttleDeg(c.tps_raw[i]) : NaN;
+      let deg = NaN;
+      if (c.tps_raw && c.tps_raw[i] === c.tps_raw[i]) {
+        // a chip image brings its own throttle table
+        deg = grid.lookup ? grid.lookup[Math.max(0, Math.min(255, Math.round(c.tps_raw[i])))] / 409.6 : throttleDeg(c.tps_raw[i]);
+      }
       if (deg !== deg) deg = c.tps_deg ? c.tps_deg[i] : NaN;
       if (deg !== deg) continue;
       const cell = nearest(grid.deg, deg) * SIZE + nearest(grid.rpm, c.rpm[i]);

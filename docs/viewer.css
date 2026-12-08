@@ -156,7 +156,13 @@ body.dragging .empty, body.dragging .columns { outline: 3px solid var(--needle);
 #grid[hidden], #surface[hidden] { display: none; }
 #surface { cursor: grab; touch-action: none; }
 #surface.turning { cursor: grabbing; }
-.panel-head .chips + .chips { margin-left: auto; }
+#viewChips { margin-left: auto; }
+.chips[hidden] { display: none; }
+button.quiet { padding: 4px 9px; font-size: 13px; border-width: 1px; border-color: var(--rule); }
+#chipLine, #gridNote { margin: 4px 0 8px; }
+/* a chip image with no log: the grid panel on its own */
+#loaded.chiponly .traces, #loaded.chiponly .summary, #loaded.chiponly section[aria-label="Road map"], #loaded.chiponly #cellDetails { display: none; }
+#loaded.chiponly .columns { grid-template-columns: minmax(0, 760px); }
 .tip {
   position: absolute; z-index: 5; pointer-events: none;
   background: var(--ink); color: var(--face);

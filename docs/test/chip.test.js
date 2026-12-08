@@ -1,0 +1,100 @@
+// Run with: node docs/test/chip.test.js
+// Uses a made-up image with tables in the right places. No real chip data in here.
+const assert = require('assert');
+const C = require('../chip.js');
+const L = require('../log.js');
+
+function fakeImage(size, shift, withLookup = true) {
+  const img = new Uint8Array(size).fill(0xFF);
+  const base = 0x10000 - size;
+  const put = (addr, v) => { img[addr - base] = v & 0xFF; };
+  const putWord = (addr, v) => { put(addr, v >> 8); put(addr + 1, v); };
+  for (let i = 0; i < 16; i++) {
+    putWord(0xF0BE + shift + 2 * i, (9000 - 500 * i) * 4);                    // 9000 rpm down to 1500
+    putWord(0xF07E + shift + 2 * i, Math.floor((75 - 4.5 * i) * 409.6));
+  }
+  for (let r = 0; r < 16; r++) for (let c = 0; c < 16; c++) {
+    put(0xF15E + shift + r * 16 + c, 200 - 10 * r - c);                       // falls with rpm row and throttle column
+    put(0xF49D + shift + r * 16 + c, 2 * (40 - r));
+  }
+  if (withLookup) for (let i = 0; i < 256; i++) putWord(0xC100 + 2 * i, i * 130);
+  for (let i = 0; i < 64; i++) put(0x9000 + i, 0);                            // real firmware always has zero bytes
+  return img;
+}
+
+for (const [size, shift] of [[0x10000, 0], [0x10000, 3], [0x8000, -2]]) {
+  const t = C.parse(fakeImage(size, shift), 'test.bin');
+  assert(t, 'image should parse at shift ' + shift);
+  assert.strictEqual(t.rpm[0], 1500);
+  assert.strictEqual(t.rpm[15], 9000);
+  assert(Math.abs(t.deg[0] - 7.5) < 0.01 && Math.abs(t.deg[15] - 75) < 0.01);
+  assert.strictEqual(t.fuel[15 * 16 + 15], 200);            // top rpm, wide open: first stored byte
+  assert.strictEqual(t.fuel[0], 200 - 150 - 15);            // lowest rpm, closed: last stored byte
+  assert.strictEqual(t.fuel[0 * 16 + 15], 200 - 15);
+  assert.strictEqual(t.spark[3 * 16 + 15], 40);
+  assert.strictEqual(t.spark[3 * 16 + 0], 25);
+  assert.strictEqual(t.lookup[200], 130 * 200);
+  assert.strictEqual(t.checksumOk, false);
+}
+
+// a table at the right address that does not behave like one is left out
+const odd = fakeImage(0x10000, 0);
+for (let i = 0; i < 256; i++) odd[0xF49D + i] = i >= 224 ? 120 : 30;        // most advance at the lowest rpm
+const o = C.parse(odd, 'odd.bin');
+assert(o.fuel && o.spark === null);
+// no lookup in the image: the sensor's usual characteristic stands in
+assert.deepStrictEqual(Array.from(C.parse(fakeImage(0x10000, 0, false), 'x.bin').lookup), Array.from(C.defaultLookup()));
+
+// a checksum that agrees is reported as agreeing
+const summed = fakeImage(0x10000, 0);
+summed[0xFFAE] = 0; summed[0xFFAF] = 0; summed[0xFFB0] = 0; summed[0xFFB1] = 0;
+let s = 0;
+for (let a = 0x8000; a < 0x10000; a += 2) s = (s + ((summed[a] << 8) | summed[a + 1])) & 0xFFFF;
+// writing the word changes the sum by the word itself, so only a sum of zero can be stored as is
+summed[0xFFB0] = ((0x10000 - s) & 0xFFFF) >> 8; summed[0xFFB1] = (0x10000 - s) & 0xFF;
+s = 0;
+for (let a = 0x8000; a < 0x10000; a += 2) s = (s + ((summed[a] << 8) | summed[a + 1])) & 0xFFFF;
+assert.strictEqual(s, 0);
+assert.strictEqual(C.parse(summed, 'sum.bin').checksumOk, true);
+
+// damaged and foreign files
+assert(C.problem(new Uint8Array(0x8000).fill(0xFF)).includes('blank'));
+assert(C.problem(new Uint8Array(1000)).includes('1000 bytes'));
+const mangled = fakeImage(0x10000, 0).map((b) => (b === 0 ? 0x20 : b));
+assert(C.problem(mangled).includes('no zero bytes'));
+assert.strictEqual(C.parse(mangled, 'mangled.bin'), null);
+assert.strictEqual(C.parse(new Uint8Array(0x10000).map((_, i) => i % 7), 'noise.bin'), null);
+assert.strictEqual(C.parse(fakeImage(0x10000, 40), 'far.bin'), null);
+
+// interpolation
+const chip = C.parse(fakeImage(0x10000, 0), 'test.bin');
+assert.strictEqual(C.position(chip.rpm, 1750), 0.5);
+assert.strictEqual(C.position(chip.rpm, 100), 0);
+assert.strictEqual(C.position(chip.rpm, 20000), 15);
+assert(Math.abs(C.bilinear(chip.spark, 0.5, 3) - 25.5) < 1e-9);
+
+// A log written from the table itself, plus a known extra, must come back as that extra.
+const rows = ['time_s,rpm,tps_raw,tps_deg,inj_ms,advance_deg,water_c'];
+let t = 0;
+for (let pass = 0; pass < 12; pass++) for (let rpm = 2000; rpm <= 8500; rpm += 250) for (let raw = 30; raw <= 220; raw += 10) {
+  const rp = C.position(chip.rpm, rpm), tp = C.position(chip.words, chip.lookup[raw]);
+  const rich = rpm >= 5000 && rpm <= 5500 && raw >= 120 && raw <= 140 ? 1.10 : 1;     // one patch runs 10% over
+  const inj = (0.03 * C.bilinear(chip.fuel, rp, tp) + 0.6) * rich;
+  const adv = C.bilinear(chip.spark, rp, tp) + (rpm < 3000 ? 4 : 0);                   // 4 degrees extra low down
+  rows.push([(t += 0.066).toFixed(3), rpm, raw, (chip.lookup[raw] / 409.6).toFixed(1), inj.toFixed(3), adv.toFixed(1), 85].join(','));
+}
+const log = L.parse(rows.join('\n'));
+const cmp = C.compare(log, chip);
+assert(Math.abs(cmp.fit.msPerCount - 0.03) < 0.002 && Math.abs(cmp.fit.offsetMs - 0.6) < 0.15, JSON.stringify(cmp.fit));
+assert(cmp.fit.warmOnly);
+const cellAt = (rpm, raw) => {
+  const g = { rpm: chip.rpm, deg: chip.deg, lookup: chip.lookup };
+  const one = L.parse('time_s,rpm,tps_raw\n0,' + rpm + ',' + raw + '\n1,' + rpm + ',' + raw);
+  return L.cells(one, g).cellOf[0];
+};
+assert(cmp.fuelPct[cellAt(5000, 130)] > 6, 'the rich patch should stand out: ' + cmp.fuelPct[cellAt(5000, 130)]);
+assert(Math.abs(cmp.fuelPct[cellAt(7500, 60)]) < 1.5);
+assert(Math.abs(cmp.sparkDiff[cellAt(2500, 60)] - 4) < 0.2);
+assert(Math.abs(cmp.sparkDiff[cellAt(7000, 60)]) < 0.2);
+
+console.log('chip.js: all checks pass');
