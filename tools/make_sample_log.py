@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Writes docs/sample-ride.csv: a made-up ride in the app's log format, for trying the viewer.
 
-Nothing in it was measured. A simple model of a bike going round an invented loop produces
-speed, gear, engine speed, throttle, injector time and spark advance that hang together well
-enough to exercise every view. The loop is centred on the Mugello circuit but is not its layout.
+Nothing in it was measured. A simple model of a bike lapping the Mugello circuit produces speed,
+gear, engine speed, throttle, injector time and spark advance that hang together well enough to
+exercise every view. Only the line of the track is real.
 
     python3 tools/make_sample_log.py
 """
@@ -44,13 +44,64 @@ def nearest(axis, v):
     return min(range(len(axis)), key=lambda i: abs(axis[i] - v))
 
 
+# Centre line of the Autodromo Internazionale del Mugello as latitude,longitude pairs, from
+# Tomislav Bacinger's f1-circuits collection (https://github.com/bacinger/f1-circuits, MIT licence).
+MUGELLO = (
+    "43.997589,11.371465 43.998272,11.371893 43.998858,11.372286 43.999838,11.373086 44.000646,11.373730 44.001551,11.374286 "
+    "44.002955,11.375048 44.003094,11.375166 44.003174,11.375286 44.003241,11.375419 44.003271,11.375679 44.003243,11.375899 "
+    "44.003165,11.376077 44.003050,11.376209 44.002916,11.376303 44.002647,11.376312 44.002362,11.376255 44.001572,11.376053 "
+    "44.001471,11.376045 44.001383,11.376076 44.001280,11.376149 44.001197,11.376263 44.001065,11.376569 44.000827,11.377074 "
+    "44.000714,11.377188 44.000573,11.377250 44.000453,11.377272 44.000329,11.377264 44.000189,11.377200 44.000038,11.377079 "
+    "43.997607,11.374858 43.997513,11.374812 43.997426,11.374796 43.997350,11.374802 43.997272,11.374825 43.997142,11.374893 "
+    "43.996789,11.375125 43.996671,11.375170 43.996569,11.375170 43.996463,11.375146 43.996365,11.375096 43.996286,11.375035 "
+    "43.996119,11.374865 43.994265,11.372755 43.994204,11.372659 43.994143,11.372537 43.994105,11.372412 43.994083,11.372308 "
+    "43.994079,11.372188 43.994085,11.371064 43.994067,11.370919 43.994000,11.370670 43.993913,11.370483 43.993822,11.370339 "
+    "43.993704,11.370219 43.993561,11.370105 43.993420,11.370026 43.992379,11.369518 43.992225,11.369443 43.992074,11.369350 "
+    "43.991916,11.369206 43.991804,11.369076 43.991695,11.368887 43.991615,11.368710 43.991561,11.368467 43.991538,11.368234 "
+    "43.991546,11.367996 43.991597,11.367676 43.991623,11.367526 43.991669,11.367360 43.992042,11.366373 43.992119,11.366203 "
+    "43.992252,11.366027 43.992375,11.365916 43.992527,11.365817 43.992713,11.365772 43.992849,11.365772 43.993109,11.365809 "
+    "43.995373,11.366415 43.995458,11.366454 43.995572,11.366544 43.995645,11.366677 43.995696,11.366810 43.995720,11.367028 "
+    "43.995725,11.367771 43.995745,11.367917 43.995787,11.368050 43.995858,11.368180 43.995994,11.368340 43.996163,11.368428 "
+    "43.998825,11.369484 43.998952,11.369548 43.999092,11.369675 43.999197,11.369824 43.999261,11.369976 43.999295,11.370159 "
+    "43.999294,11.370341 43.999256,11.370560 43.999159,11.370771 43.999035,11.370917 43.998908,11.370987 43.998732,11.371027 "
+    "43.998574,11.370996 43.998379,11.370891 43.998047,11.370590 43.997458,11.369926 43.997371,11.369872 43.997272,11.369831 "
+    "43.997148,11.369816 43.996577,11.369815 43.996485,11.369782 43.996316,11.369643 43.993510,11.366746 43.993408,11.366688 "
+    "43.993274,11.366609 43.993166,11.366584 43.992953,11.366588 43.992831,11.366638 43.992669,11.366767 43.992556,11.366933 "
+    "43.992457,11.367197 43.992439,11.367394 43.992459,11.367687 43.992529,11.367947 43.992646,11.368181 43.992820,11.368422 "
+    "43.993091,11.368667 43.994472,11.369534 43.997589,11.371465 "
+)
+
+
 def build_loop(n=2400):
-    """A closed loop as (north m, east m) points, with the distance along it and the curvature at each."""
-    pts = []
+    """The circuit as n evenly spaced (north m, east m) points, with the distance along it and the curvature at each."""
+    ll = [tuple(map(float, p.split(","))) for p in MUGELLO.split()]
+    if ll[0] == ll[-1]:
+        ll.pop()
+    k = 111_320.0
+    raw = [((lat - LAT0) * k, (lon - LON0) * k * math.cos(math.radians(LAT0))) for lat, lon in ll]
+    # ride it the way the circuit runs, clockwise
+    area = sum(raw[i][1] * raw[(i + 1) % len(raw)][0] - raw[(i + 1) % len(raw)][1] * raw[i][0] for i in range(len(raw)))
+    if area > 0:
+        raw.reverse()
+    # a smooth curve through the surveyed points, then points at even spacing along it
+    m, fine = len(raw), []
+    for i in range(m):
+        p0, p1, p2, p3 = raw[i - 1], raw[i], raw[(i + 1) % m], raw[(i + 2) % m]
+        for j in range(40):
+            t = j / 40
+            fine.append(tuple(0.5 * (2 * p1[d] + (p2[d] - p0[d]) * t + (2 * p0[d] - 5 * p1[d] + 4 * p2[d] - p3[d]) * t * t
+                                     + (3 * p1[d] - p0[d] - 3 * p2[d] + p3[d]) * t ** 3) for d in (0, 1)))
+    cum = [0.0]
+    for i in range(len(fine)):
+        cum.append(cum[-1] + math.dist(fine[i], fine[(i + 1) % len(fine)]))
+    pts, j = [], 0
     for i in range(n):
-        a = 2 * math.pi * i / n
-        r = 1.0 + 0.30 * math.sin(3 * a) + 0.16 * math.cos(5 * a + 0.6) + 0.07 * math.sin(9 * a)
-        pts.append((520.0 * r * math.sin(a), 760.0 * r * math.cos(a)))
+        want = cum[-1] * i / n
+        while cum[j + 1] < want:
+            j += 1
+        f = (want - cum[j]) / (cum[j + 1] - cum[j])
+        q0, q1 = fine[j], fine[(j + 1) % len(fine)]
+        pts.append((q0[0] + (q1[0] - q0[0]) * f, q0[1] + (q1[1] - q0[1]) * f))
     seg = [math.dist(pts[i], pts[(i + 1) % n]) for i in range(n)]
     s = [0.0]
     for d in seg[:-1]:
@@ -63,6 +114,9 @@ def build_loop(n=2400):
         a2 = math.atan2(p2[1] - p1[1], p2[0] - p1[0])
         d = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi
         curv.append(d / ((seg[i - 1] + seg[i]) / 2))
+    # average over about 25 m either side, so a surveyed corner does not read as a kink
+    w = 11
+    curv = [sum(curv[(i + j) % n] for j in range(-w, w + 1)) / (2 * w + 1) for i in range(n)]
     return pts, s, length, curv
 
 

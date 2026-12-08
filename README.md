@@ -252,6 +252,9 @@ No code from other diagnostic tools is used here.
 The street map uses OpenStreetMap's public tile servers, which are meant for light use. A fork
 with many users should point at its own tile provider.
 
+The sample ride follows the centre line of the Mugello circuit from Tomislav Bacinger's
+[f1-circuits](https://github.com/bacinger/f1-circuits) (MIT); everything else in it is invented.
+
 The log viewer carries its own copies of [Leaflet](https://leafletjs.com) (BSD 2-Clause) and the
 Barlow typeface (SIL Open Font Licence); their licence files sit beside them in `docs/`.
 
