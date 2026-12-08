@@ -7,6 +7,23 @@ on the fuel map the engine actually spends its time.
 
 No laptop, no Windows, no dongle licence.
 
+## Screenshots
+
+<p>
+<img src="docs/screenshots/live.png" width="230" alt="Live data">
+<img src="docs/screenshots/record.png" width="230" alt="Recording and the fuel map heat map">
+<img src="docs/screenshots/surface.png" width="230" alt="3D view of measured injection">
+</p>
+<p>
+<img src="docs/screenshots/throttle.png" width="230" alt="Throttle setup">
+<img src="docs/screenshots/faults.png" width="230" alt="Faults">
+<img src="docs/screenshots/tests.png" width="230" alt="Actuator tests">
+</p>
+
+These are the app's real screens, drawn by the test suite with a simulated ECU supplying the
+numbers. They are not photos of a phone on a bike, and the data in them is made up. To regenerate
+them: `SCREENSHOT_DIR=docs/screenshots ./gradlew :app:testDebugUnitTest --tests '*ScreenshotTest*'`.
+
 ## Status
 
 **Not yet proven on a motorcycle.** The protocol was worked out from documentation and a firmware

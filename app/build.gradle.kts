@@ -51,6 +51,8 @@ android {
 // Robolectric normally downloads its copy of Android by itself. Where that is not possible, point
 // ROBOLECTRIC_DEPS at a folder holding the android-all-instrumented jar and it runs offline.
 tasks.withType<Test>().configureEach {
+    // lets the screenshot test read pixels back from the simulated screen
+    systemProperty("robolectric.pixelCopyRenderMode", "hardware")
     System.getenv("ROBOLECTRIC_DEPS")?.let {
         systemProperty("robolectric.offline", "true")
         systemProperty("robolectric.dependency.dir", it)
