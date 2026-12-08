@@ -422,4 +422,25 @@ class EcuTest {
         assertEquals(null, LogCompare.cells(sequenceOf("a,b,c")))
         assertEquals(null, LogCompare.cells(emptySequence()))
     }
+
+    @Test fun throttleTargetsSitOnTheRightSteps() {
+        // 150 mV lies between reading 7 (137 mV) and reading 8 (157 mV)
+        assertEquals(7..8, Throttle.stepsAround(150))
+        assertEquals(Throttle.Fit.LOW, Throttle.fit(6, 150))
+        assertEquals(Throttle.Fit.ON_TARGET, Throttle.fit(7, 150))
+        assertEquals(Throttle.Fit.ON_TARGET, Throttle.fit(8, 150))
+        assertEquals(Throttle.Fit.HIGH, Throttle.fit(9, 150))
+        // 916 idle, 318 mV: readings 16 (314 mV) and 17 (333 mV)
+        val t916 = Throttle.idleTargets.first { it.model == "916" }
+        assertEquals(16..17, Throttle.stepsAround(t916.millivolts))
+        assertEquals(314.0, Throttle.millivolts(16), 0.5)
+        // every published target agrees with the firmware's own lookup to within one ECU step
+        for (t in Throttle.idleTargets) {
+            val steps = Throttle.stepsAround(t.millivolts)
+            val lo = MapTables.DEFAULT.tpsLookup[steps.first] / MapTables.WORDS_PER_DEGREE
+            val hi = MapTables.DEFAULT.tpsLookup[steps.last] / MapTables.WORDS_PER_DEGREE
+            assertTrue(t.degrees > lo - 0.2 && t.degrees < hi + 0.2, "${t.model}: ${t.degrees} not between $lo and $hi")
+        }
+        assertEquals(Throttle.idleTargets.size, Throttle.idleTargets.map { it.model }.toSet().size)
+    }
 }

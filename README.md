@@ -75,8 +75,10 @@ Load image**, then pick a 32 or 64 kB `.bin`.
 
 - The sensor as the ECU sees it, in millivolts and degrees.
 - A check of the 150 mV closed-throttle baseline. The ECU reads in steps of about 20 mV, so this
-  confirms you are on the right step; a multimeter is still needed for the last few millivolts.
-- The idle opening, so a setting can be noted and found again.
+  confirms you are on the right step; a multimeter across ECU pins 16 and 30 is still needed for
+  the last few millivolts.
+- The idle position against the figure for your bike (916, 748 and its market variants, 748R, 996,
+  ST4), in millivolts and degrees.
 - A sweep test that flags readings jumping out and straight back, the mark of a worn sensor track or
   a poor connection.
 
@@ -181,6 +183,9 @@ Request codes and scaling are in `core/src/main/kotlin/m16/core/Model.kt`.
 - TheDarkWraith's commented disassembly of the 996 Biposto firmware, published with his
   Weber-Marelli 1.6M ECU Editor/Viewer, for how the Ducati firmware actually behaves. This project
   would not exist without that work.
+- Brad Black's throttle body setup notes at bikeboy.org for the idle settings by model and the
+  setting sequence. His millivolts-to-degrees rule matches the firmware's lookup table to within
+  one ADC step.
 - [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) for the USB serial drivers.
 - [osmdroid](https://github.com/osmdroid/osmdroid) and OpenStreetMap contributors for the street map.
 

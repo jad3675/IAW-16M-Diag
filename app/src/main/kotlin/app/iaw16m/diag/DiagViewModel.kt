@@ -37,6 +37,7 @@ import m16.core.LiveData
 import m16.core.Track
 import m16.core.TrackPoint
 import m16.core.TestOutcome
+import m16.core.Throttle
 import m16.core.TpsSweep
 import m16.core.TpsSweepResult
 import m16.core.Transport
@@ -95,6 +96,8 @@ data class Ui(
     val compare: CompareUi? = null,
     val throttle: Boolean = false,
     val sweeping: Boolean = false,
+    /** Index into Throttle.idleTargets: which bike's idle figure the throttle screen checks against. */
+    val idleModel: Int = 0,
     val sweep: TpsSweepResult? = null,
 )
 
@@ -376,6 +379,12 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(throttle = show, sweeping = if (show) it.sweeping else false) }
     }
 
+    fun setIdleModel(i: Int) {
+        val n = i.coerceIn(0, Throttle.idleTargets.size - 1)
+        prefs.edit().putInt("idleModel", n).apply()
+        _ui.update { it.copy(idleModel = n) }
+    }
+
     fun startSweep() {
         sweep = TpsSweep()
         _ui.update { it.copy(sweeping = true, sweep = null) }
@@ -435,7 +444,8 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun restoreChip() {
         val n = prefs.getInt("preset", 0).coerceIn(0, MapTables.PRESETS.size - 1)
-        _ui.update { it.copy(preset = n) }
+        val idle = prefs.getInt("idleModel", 0).coerceIn(0, Throttle.idleTargets.size - 1)
+        _ui.update { it.copy(preset = n, idleModel = idle) }
         MapGrid.tables = MapTables.PRESETS[n]
         runCatching {
             if (!chipFile().exists()) return
@@ -524,7 +534,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 adapterWarning = warning,
                 heat = it.heat, logs = it.logs, track = it.track, chip = it.chip, preset = it.preset,
                 injMeans = it.injMeans, advMeans = it.advMeans, surface = it.surface,
-                compareFirst = it.compareFirst, compare = it.compare, throttle = it.throttle)
+                compareFirst = it.compareFirst, compare = it.compare, throttle = it.throttle, idleModel = it.idleModel)
         }
         log("Adapter: ${transport.description}")
         worker = thread(name = "ecu-session") {
@@ -657,5 +667,5 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.7.0"
+    const val VERSION = "0.7.1"
 }

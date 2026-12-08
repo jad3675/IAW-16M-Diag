@@ -2,6 +2,7 @@ package app.iaw16m.diag
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import m16.core.ADC_VOLTS_PER_COUNT
 import m16.core.MapGrid
+import m16.core.Throttle
 import kotlin.math.abs
 
 private val PanelC = Color(0xFF1B1E21)
@@ -113,27 +115,57 @@ fun ThrottleScreen(ui: Ui, vm: DiagViewModel) {
                 }
                 Section("1  Closed-throttle baseline") {
                     Text(
-                        "Engine off, ignition on. Free the link to the vertical throttle body and back the idle stop off until the " +
-                            "horizontal butterfly is fully shut. The sensor should then give 150 mV.",
+                        "Engine off, ignition on. Disconnect the throttle cable and the link rod to the vertical throttle body, then back " +
+                            "the horizontal idle stop screw off until the butterfly is fully shut. Turn the sensor on its slotted screws " +
+                            "until it gives ${Throttle.BASELINE_MV} mV.",
                         fontSize = 14.sp,
                     )
-                    // 150 mV falls between two of the ECU's steps: reading 7 is 137 mV, reading 8 is 157 mV
                     val (text, colour) = when {
                         d.engineTurning -> "Stop the engine for this step" to AmberC
-                        d.tpsRaw in 7..8 -> "On target: the ECU reads ${mv(d.tpsRaw)} mV, the nearest step to 150" to GreenC
-                        d.tpsRaw < 7 -> "Low: ${mv(d.tpsRaw)} mV. Turn the sensor to raise it." to AmberC
-                        d.tpsRaw <= 12 -> "High: ${mv(d.tpsRaw)} mV. Turn the sensor to lower it." to AmberC
-                        else -> "${mv(d.tpsRaw)} mV: the butterfly is not closed, or the sensor is a long way out" to RedC
+                        else -> when (Throttle.fit(d.tpsRaw, Throttle.BASELINE_MV)) {
+                            Throttle.Fit.ON_TARGET -> "On target: the ECU reads ${mv(d.tpsRaw)} mV, a step next to ${Throttle.BASELINE_MV}" to GreenC
+                            Throttle.Fit.LOW -> "Low: ${mv(d.tpsRaw)} mV. Turn the sensor to raise it." to AmberC
+                            Throttle.Fit.HIGH ->
+                                if (d.tpsRaw <= 12) "High: ${mv(d.tpsRaw)} mV. Turn the sensor to lower it." to AmberC
+                                else "${mv(d.tpsRaw)} mV: the butterfly is not closed, or the sensor is a long way out" to RedC
+                        }
                     }
                     Text(text, color = colour, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "For the exact figure, put a multimeter across ECU pins ${Throttle.METER_PINS} (back-probe the plug). " +
+                            "Never use a tester's \"TPS reset\" on this sensor: that function is for later bikes.",
+                        color = DimC, fontSize = 12.sp,
+                    )
                 }
                 Section("2  Idle position") {
+                    val target = Throttle.idleTargets[ui.idleModel.coerceIn(0, Throttle.idleTargets.size - 1)]
                     Text(
-                        "Refit the link, balance the throttle bodies, then wind the idle stop in for the idle speed in the workshop manual. " +
-                            "Note the opening shown here once it idles as you want it: that number is how you find the same setting again.",
+                        "Still with the engine off, wind the horizontal idle stop screw in until the sensor reaches the figure for your bike.",
                         fontSize = 14.sp,
                     )
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Throttle.idleTargets.forEachIndexed { i, t ->
+                            FilterChip(selected = ui.idleModel == i, onClick = { vm.setIdleModel(i) }, label = { Text(t.model, fontSize = 12.sp) })
+                        }
+                    }
+                    Text(
+                        "Target for %s: %d mV, %s°".format(target.model, target.millivolts, target.degrees.toString().removeSuffix(".0")),
+                        fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                    )
+                    val steps = Throttle.stepsAround(target.millivolts)
+                    val (text, colour) = when (Throttle.fit(d.tpsRaw, target.millivolts)) {
+                        Throttle.Fit.ON_TARGET -> "On target: the ECU reads ${mv(d.tpsRaw)} mV" to GreenC
+                        Throttle.Fit.LOW -> "Low: ${mv(d.tpsRaw)} mV. Wind the stop screw in." to AmberC
+                        Throttle.Fit.HIGH -> "High: ${mv(d.tpsRaw)} mV. Back the stop screw off." to AmberC
+                    }
+                    Text(text, color = colour, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text("Now: %.1f° at %d rpm".format(MapGrid.throttleDeg(d.tpsRaw), d.rpm / 10 * 10), fontFamily = FontFamily.Monospace, fontSize = 15.sp)
+                    Text(
+                        "The ECU's nearest readings are ${mv(steps.first)} and ${mv(steps.last)} mV, so the display shows one or the other; " +
+                            "the meter on pins ${Throttle.METER_PINS} gives the exact value. Then refit the link rod and cable, balance the " +
+                            "cylinders with the air bleeds, and set idle speed to about 1100 to 1150 rpm with the engine hot.",
+                        color = DimC, fontSize = 12.sp,
+                    )
                 }
                 Section("3  Sweep test") {
                     Text(
