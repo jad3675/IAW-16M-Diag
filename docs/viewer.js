@@ -5,15 +5,26 @@
   const Log = window.M16Log, Chip = window.M16Chip;
   const $ = (id) => document.getElementById(id);
 
+  // Road speed and temperature can be shown either way. Logs are always metric; only the display changes.
+  const UNITS = [{ key: 'metric', label: 'km/h, °C' }, { key: 'imperial', label: 'mph, °F' }];
+  const MPH_PER_KMH = 0.621371;
+  const U = {
+    imperial: false,
+    get speed() { return this.imperial ? 'mph' : 'km/h'; },
+    get temp() { return this.imperial ? '°F' : '°C'; },
+    kmh(v) { return this.imperial ? v * MPH_PER_KMH : v; },
+    degC(v) { return this.imperial ? v * 9 / 5 + 32 : v; },
+  };
+
   const TRACES = [
     { key: 'rpm', label: 'Engine speed', unit: 'rpm', digits: 0, min: 0, max: 11000, redFrom: 10300 },
     { key: 'tps_deg', label: 'Throttle', unit: '°', digits: 1, min: 0, max: 80 },
     { key: 'inj_ms', label: 'Injector time', unit: 'ms', digits: 2, min: 0 },
     { key: 'advance_deg', label: 'Spark advance', unit: '°', digits: 1, min: 0 },
-    { key: 'gps_kmh', label: 'Road speed', unit: 'km/h', digits: 0, min: 0 },
+    { key: 'speed_shown', label: 'Road speed', get unit() { return U.speed; }, digits: 0, min: 0 },
   ];
   const MAP_CHANNELS = [
-    { key: 'gps_kmh', label: 'Road speed', unit: 'km/h', digits: 0 },
+    { key: 'speed_shown', label: 'Road speed', get unit() { return U.speed; }, digits: 0 },
     { key: 'rpm', label: 'Engine speed', unit: 'rpm', digits: 0 },
     { key: 'tps_deg', label: 'Throttle', unit: '°', digits: 0 },
   ];
@@ -112,6 +123,7 @@
     $('error').hidden = true;
     $('empty').hidden = true;
     $('loaded').hidden = false;
+    deriveShown();
     fillSummary();
     recomputeCells();
     state.band = 0; state.sel = null; $('wholeBtn').hidden = true;
@@ -136,14 +148,31 @@
     $('sumRunning').textContent = clock(s.running);
     $('sumRows').textContent = s.rows + ', ' + s.rate.toFixed(1) + ' a second';
     $('sumRpm').textContent = num(s.rpm.max, 0) + ' rpm';
-    $('sumKmh').textContent = s.kmh.count ? num(s.kmh.max, 0) + ' km/h' : 'no GPS in this log';
-    $('sumWater').textContent = s.water.count ? num(s.water.min, 0) + ' to ' + num(s.water.max, 0) + ' °C' : 'none';
+    $('sumKmh').textContent = s.kmh.count ? num(U.kmh(s.kmh.max), 0) + ' ' + U.speed : 'no GPS in this log';
+    $('sumWater').textContent = s.water.count ? num(U.degC(s.water.min), 0) + ' to ' + num(U.degC(s.water.max), 0) + ' ' + U.temp : 'none';
     $('sumBattery').textContent = s.battery.count ? num(s.battery.min, 1) + ' to ' + num(s.battery.max, 1) + ' V' : 'none';
   }
 
   const NO_LOG = { n: 0, t: new Float64Array(0), cols: { rpm: new Float64Array(0) } };
   const activeGrid = () => (state.grid === 'chip' && state.chipGrid ? state.chipGrid : Log.GRIDS[state.grid]);
   const degLabel = (v) => String(+v.toFixed(1));
+
+  /** The road speed column in whichever unit is showing. */
+  function deriveShown() {
+    if (!state.log) return;
+    const src = state.log.cols.gps_kmh;
+    state.log.cols.speed_shown = src ? src.map((v) => U.kmh(v)) : undefined;
+  }
+
+  function setUnits(imperial) {
+    U.imperial = imperial;
+    try { localStorage.setItem('m16-units', imperial ? 'imperial' : 'metric'); } catch (e) { /* private browsing: not remembered, still works */ }
+    if (!state.log && !state.chip) return;
+    deriveShown();
+    if (state.log) { fillSummary(); drawTrack(); }
+    refreshGridControls();
+    drawAll();
+  }
 
   function recomputeCells() {
     state.cells = Log.cells(state.log || NO_LOG, activeGrid());
@@ -410,8 +439,9 @@
     const grid = activeGrid();
     const items = [['Time', clock(log.t[i]) + ' <small>' + (log.t[i] % 1).toFixed(2).slice(1) + '</small>']];
     for (const tr of activeTraces()) items.push([tr.label, num(c[tr.key][i], tr.digits) + ' <small>' + tr.unit + '</small>']);
-    if (c.rpm_per_kmh && c.rpm_per_kmh[i] === c.rpm_per_kmh[i]) items.push(['Engine speed per km/h', num(c.rpm_per_kmh[i], 1)]);
-    if (c.water_c) items.push(['Water', num(c.water_c[i], 0) + ' <small>°C</small>']);
+    if (c.rpm_per_kmh && c.rpm_per_kmh[i] === c.rpm_per_kmh[i]) items.push(['Engine speed per ' + U.speed, num(c.rpm_per_kmh[i] / U.kmh(1), 1)]);
+    if (c.water_c) items.push(['Water', num(U.degC(c.water_c[i]), 0) + ' <small>' + U.temp + '</small>']);
+    if (c.air_c && c.air_c[i] === c.air_c[i]) items.push(['Air', num(U.degC(c.air_c[i]), 0) + ' <small>' + U.temp + '</small>']);
     if (c.battery_v) items.push(['Battery', num(c.battery_v[i], 2) + ' <small>V</small>']);
     const cell = state.cells.cellOf[i];
     items.push(['Map cell', cell < 0 ? 'engine stopped' : grid.rpm[cell % 16] + ' <small>rpm</small> ' + degLabel(grid.deg[cell >> 4]) + '<small>°</small>']);
@@ -714,7 +744,7 @@
     const both = (x, y, d) => (y === undefined || y === null || Math.abs(x - y) < 0.005 ? '×' + x.toFixed(d) : '×' + x.toFixed(d) + ' → ×' + y.toFixed(d));
     $('tempHead').innerHTML = '<th scope="col">Water</th>' + (a.warmup ? '<th scope="col">Warm-up</th>' : '') +
       cols.map((c, i) => '<th scope="col">' + (i ? 'Start, ' + a.start.counts[c] + ' left' : 'Start, at first') + '</th>').join('');
-    $('tempBody').innerHTML = a.tempC.map((t, r) => (t < -35 ? '' : '<tr><td>' + t + ' °C</td>' +
+    $('tempBody').innerHTML = a.tempC.map((t, r) => (t < -35 ? '' : '<tr><td>' + Math.round(U.degC(t)) + ' ' + U.temp + '</td>' +
       (a.warmup ? '<td>' + both(a.warmup[r], b && b.warmup ? b.warmup[r] : null, 2) + '</td>' : '') +
       cols.map((c) => '<td>' + both(a.start.table[r][c], b && b.start ? b.start.table[r][c] : null, 2) + '</td>').join('') + '</tr>')).join('');
     $('tempHint').textContent = 'Multipliers on fuel; ×1.00 is no change. ' +
@@ -750,8 +780,8 @@
       return;
     }
     const fit = state.cmp.fit, c = state.cmp;
-    const band = state.band === 1 ? 'Cold running only, water below ' + c.warmFrom + ' °C (' + c.cold + ' samples). '
-      : state.band === 2 ? 'Warm running only, water at ' + c.warmFrom + ' °C or more (' + c.warm + ' samples). ' : '';
+    const band = state.band === 1 ? 'Cold running only, water below ' + Math.round(U.degC(c.warmFrom)) + ' ' + U.temp + ' (' + c.cold + ' samples). '
+      : state.band === 2 ? 'Warm running only, water at ' + Math.round(U.degC(c.warmFrom)) + ' ' + U.temp + ' or more (' + c.warm + ' samples). ' : '';
     if (!top.length) { note.textContent = band + 'Not enough of it in this log to fill a cell.'; return; }
     note.textContent = band + (state.sample ? 'The sample ride is invented and was not generated from this chip, so the differences below mean nothing. They are here to show the view. ' : '') + (mode.key === 'fuelPct'
       ? 'The table is in its own units and the log is in milliseconds, so a straight line was fitted through ' + fit.samples +
@@ -974,6 +1004,11 @@
       if (!/\.csv$/i.test(f.name) && (f.size === 0x8000 || f.size === 0x10000 || /\.bin$/i.test(f.name))) openChipFile(f); else openFile(f);
     });
     chips($('mapChips'), MAP_CHANNELS, () => state.mapChannel, (i) => { state.mapChannel = i; drawTrack(); });
+    // miles and Fahrenheit for a browser set to US English, unless a choice was made before
+    let saved = null;
+    try { saved = localStorage.getItem('m16-units'); } catch (e) { /* no storage */ }
+    U.imperial = saved ? saved === 'imperial' : /^en-US$/i.test(navigator.language || '');
+    chips($('unitChips'), UNITS, () => (U.imperial ? 1 : 0), (i) => setUnits(i === 1));
     $('chipBtn').addEventListener('click', () => $('chipInput').click());
     $('chipInput').addEventListener('change', (e) => { if (e.target.files[0]) openChipFile(e.target.files[0]); e.target.value = ''; });
     $('chipDrop').addEventListener('click', closeChip);
