@@ -103,7 +103,8 @@ Load image**, then pick a 32 or 64 kB `.bin`.
 
 Recorded rides open on a big screen at <https://jad3675.github.io/IAW-16M-Diag/>. It shows the
 traces against time, the ride on a street map coloured by speed, engine speed or throttle, and
-where on the fuel map grid the engine spent its time, with one cursor tying the three together. The grid
+where on the fuel map grid the engine spent its time, with one cursor tying the three together.
+Drag across a stretch of the traces to zoom into it. The grid
 also turns into a 3D surface of time, injector time or spark advance per cell.
 
 It is a static page in `docs/`. The log is read by your own browser and is not uploaded anywhere;
@@ -121,6 +122,10 @@ privately, and then:
 - shows fuel against the table. The table is in its own units and the log is in milliseconds with
   the ECU's corrections on top, so it fits a straight line through the ride and colours each cell
   by how far it sits from that line;
+- splits either comparison into cold and warm running (water under or over 70 °C), which pulls
+  the warm-up enrichment out on its own;
+- with a second chip image open, shows what changed between the two: fuel as a percentage and
+  spark in degrees, second chip against first, with the ride's cells dotted on top;
 - says whether the image's checksum agrees with its contents, and refuses blank or text-damaged
   dumps with the reason.
 

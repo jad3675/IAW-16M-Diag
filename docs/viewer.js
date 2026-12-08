@@ -18,8 +18,9 @@
     { key: 'tps_deg', label: 'Throttle', unit: '°', digits: 0 },
   ];
   // What the grid can show, by where the numbers come from: the ride, the chip, or one against the other.
-  const RIDE = 0, CHIP = 1, AGAINST = 2;
-  const SOURCES = ['Ride', 'Chip', 'Ride against chip'];
+  const RIDE = 0, CHIP = 1, AGAINST = 2, PAIR = 3;
+  const SOURCES = ['Ride', 'Chip', 'Ride against chip', 'Chip against chip'];
+  const BANDS = [{ key: 'all', label: 'All' }, { key: 'cold', label: 'Cold' }, { key: 'warm', label: 'Warm' }];
   const GRID_MODES = [
     [
       { key: 'seconds', label: 'Time', unit: 's', digits: 1, note: 'square-root scale, so briefly visited cells still show' },
@@ -33,6 +34,10 @@
     [
       { key: 'fuelPct', label: 'Fuel', unit: '%', digits: 1, diverging: true, note: 'injector time over or under the table\'s share' },
       { key: 'sparkDiff', label: 'Spark', unit: '°', digits: 1, diverging: true, note: 'logged advance minus the table' },
+    ],
+    [
+      { key: 'fuelPct', label: 'Fuel', unit: '%', digits: 1, diverging: true, note: 'second chip over or under the first' },
+      { key: 'sparkDiff', label: 'Spark', unit: '°', digits: 1, diverging: true, note: 'second chip minus the first' },
     ],
   ];
 
@@ -55,7 +60,8 @@
     summary: null, cells: null, track: [],
     t0: 0, t1: 1, cursor: 0, pinned: false,
     grid: '916', source: RIDE, gridMode: 0, gridView: 0, mapChannel: 0,
-    chip: null, chipGrid: null, cmp: null,
+    chip: null, chipGrid: null, cmp: null, cmpAny: null, band: 0,
+    chipB: null, pair: null, sel: null,
   };
   let css = {};
   let map = null, mapLayers = null, mapMarker = null;
@@ -106,6 +112,8 @@
     $('loaded').hidden = false;
     fillSummary();
     recomputeCells();
+    state.band = 0; state.sel = null; $('wholeBtn').hidden = true;
+    recomputeCells();
     if (state.chip) { state.source = sourcesOnOffer().includes(AGAINST) ? AGAINST : RIDE; state.gridMode = 0; }
     showFiles();
     refreshGridControls();
@@ -137,7 +145,10 @@
 
   function recomputeCells() {
     state.cells = Log.cells(state.log || NO_LOG, activeGrid());
-    state.cmp = state.log && state.chip ? Chip.compare(state.log, state.chip) : null;
+    state.cmp = state.log && state.chip ? Chip.compare(state.log, state.chip, BANDS[state.band].key) : null;
+    // whether there is anything to compare at all, whichever temperature band is showing
+    state.cmpAny = state.cmp && state.band ? Chip.compare(state.log, state.chip, 'all') : state.cmp;
+    state.pair = state.chip && state.chipB ? Chip.diff(state.chip, state.chipB) : null;
     fillCellTable();
   }
 
@@ -155,13 +166,14 @@
       chipError(name + ' cannot be used as a chip image: ' + (why || 'the fuel map breakpoints are not where 1.6M firmware keeps them') + '.');
       return;
     }
-    state.chip = chip;
-    state.chipGrid = { rpm: chip.rpm, deg: chip.deg, lookup: chip.lookup };
-    state.grid = 'chip';
+    // the first image opened is the one everything is measured from; the next is set against it
+    const second = !!state.chip;
+    if (second) state.chipB = chip; else setFirstChip(chip);
     $('error').hidden = true; $('chipError').hidden = true;
     $('empty').hidden = true; $('loaded').hidden = false;
     recomputeCells();
-    state.source = sourcesOnOffer().includes(AGAINST) ? AGAINST : CHIP;
+    const offer = sourcesOnOffer();
+    state.source = second && offer.includes(PAIR) ? PAIR : offer.includes(AGAINST) ? AGAINST : CHIP;
     state.gridMode = 0;
     showFiles();
     refreshGridControls();
@@ -177,29 +189,52 @@
     reader.readAsArrayBuffer(file);
   }
 
-  function closeChip() {
-    state.chip = null; state.chipGrid = null; state.cmp = null;
-    state.grid = '916'; state.source = RIDE; state.gridMode = 0;
+  function setFirstChip(chip) {
+    state.chip = chip;
+    state.chipGrid = { rpm: chip.rpm, deg: chip.deg, lookup: chip.lookup };
+    state.grid = 'chip';
+  }
+
+  function afterChipChange() {
     $('chipError').hidden = true;
-    if (!state.log) { $('loaded').hidden = true; $('empty').hidden = false; showFiles(); return; }
     recomputeCells(); showFiles(); refreshGridControls(); drawAll();
   }
 
+  function closeChip() {
+    if (state.chipB) { setFirstChip(state.chipB); state.chipB = null; afterChipChange(); return; }
+    state.chip = null; state.chipGrid = null; state.cmp = null; state.cmpAny = null; state.pair = null;
+    state.grid = '916'; state.source = RIDE; state.gridMode = 0;
+    if (!state.log) { $('chipError').hidden = true; $('loaded').hidden = true; $('empty').hidden = false; showFiles(); return; }
+    afterChipChange();
+  }
+
+  function closeSecondChip() { state.chipB = null; afterChipChange(); }
+
+  function swapChips() {
+    const first = state.chip;
+    setFirstChip(state.chipB); state.chipB = first;
+    afterChipChange();
+  }
+
   function showFiles() {
-    const names = [state.log ? state.name : null, state.chip ? state.chip.name : null].filter(Boolean);
+    const names = [state.log ? state.name : null, state.chip ? state.chip.name : null, state.chipB ? state.chipB.name : null].filter(Boolean);
+    $('chipBtn').textContent = state.chip ? 'Open a second chip image' : 'Open a chip image';
     $('fileName').textContent = names.length ? names.join(' with ') : 'No log open';
     $('loaded').classList.toggle('chiponly', !state.log && !!state.chip);
     $('simNote').hidden = !(state.log && state.sample);
   }
 
-  const cmpHas = (key) => !!state.cmp && state.cmp[key].some((v) => v === v);
-  const modeOnOffer = (m) => (m.key === 'fuel' || m.key === 'spark' ? !!state.chip[m.key] : m.diverging ? cmpHas(m.key) : true);
-  const modesOnOffer = (src) => GRID_MODES[src].filter(modeOnOffer);
+  const anyValue = (set, key) => !!set && set[key].some((v) => v === v);
+  const modesOnOffer = (src) => GRID_MODES[src].filter((m) =>
+    src === CHIP ? !!state.chip[m.key] : src === AGAINST ? anyValue(state.cmpAny, m.key) : src === PAIR ? anyValue(state.pair, m.key) : true);
+  const valuesFor = (key) =>
+    (state.source === CHIP ? state.chip : state.source === AGAINST ? state.cmp : state.source === PAIR ? state.pair : state.cells)[key];
   function sourcesOnOffer() {
     const out = [];
     if (state.log) out.push(RIDE);
     if (state.chip && modesOnOffer(CHIP).length) out.push(CHIP);
     if (state.log && state.chip && modesOnOffer(AGAINST).length) out.push(AGAINST);
+    if (state.chip && state.chipB && modesOnOffer(PAIR).length) out.push(PAIR);
     return out;
   }
 
@@ -218,20 +253,31 @@
     const modes = offer.length ? modesOnOffer(state.source) : [];
     if (state.gridMode >= modes.length) state.gridMode = 0;
     chips($('gridChips'), modes, () => state.gridMode, (i) => { state.gridMode = i; drawGrid(); });
+    const bands = $('bandChips');
+    bands.hidden = !(state.source === AGAINST && state.log.cols.water_c);
+    if (bands.hidden && state.band) { state.band = 0; recomputeCells(); }
+    chips(bands, BANDS, () => state.band, (i) => { state.band = i; recomputeCells(); drawGrid(); });
 
     const sel = $('gridSelect');
     [...sel.options].filter((o) => o.value === 'chip').forEach((o) => o.remove());
     if (state.chip) sel.add(new Option('from ' + state.chip.name, 'chip'), 0);
     sel.value = state.grid;
     $('chipDrop').hidden = !state.chip;
+    $('chipDrop').textContent = state.chipB ? 'Close the first chip' : 'Close the chip image';
+    $('chipSwap').hidden = $('chipBDrop').hidden = !state.chipB;
     const line = $('chipLine');
     line.hidden = !state.chip;
     if (state.chip) {
-      const c = state.chip, found = [c.fuel ? 'fuel' : null, c.spark ? 'spark' : null].filter(Boolean);
-      line.textContent = c.name + ': ' + c.size / 1024 + 'K image, ' +
-        (found.length ? found.join(' and ') + ' table' + (found.length > 1 ? 's' : '') + ' read' : 'breakpoints read, but no table passed the sanity check') +
-        (c.shift ? ', layout shifted ' + (c.shift > 0 ? '+' : '') + c.shift + ' bytes from the 996 firmware' : '') +
-        '. Its checksum ' + (c.checksumOk ? 'agrees with its contents.' : 'does not agree with its contents, which is usual for an edited chip and a warning sign for a stock one.');
+      const about = (c) => {
+        const found = [c.fuel ? 'fuel' : null, c.spark ? 'spark' : null].filter(Boolean);
+        return c.name + ': ' + c.size / 1024 + 'K image, ' +
+          (found.length ? found.join(' and ') + ' table' + (found.length > 1 ? 's' : '') + ' read' : 'breakpoints read, but no table passed the sanity check') +
+          (c.shift ? ', layout shifted ' + (c.shift > 0 ? '+' : '') + c.shift + ' bytes from the 996 firmware' : '') +
+          '. Its checksum ' + (c.checksumOk ? 'agrees with its contents.' : 'does not agree with its contents, which is usual for an edited chip and a warning sign for a stock one.');
+      };
+      line.textContent = state.chipB
+        ? 'First chip, which the grid and the ride are measured against. ' + about(state.chip) + ' Second chip. ' + about(state.chipB)
+        : about(state.chip);
     }
   }
 
@@ -377,7 +423,7 @@
 
   function clampView(t0, t1) {
     const a = state.log.t[0], b = Math.max(a + 1, state.log.t[state.log.n - 1]);
-    let span = Math.max(2, Math.min(b - a, t1 - t0));
+    let span = Math.max(1, Math.min(b - a, t1 - t0));
     if (t0 < a) t0 = a;
     if (t0 + span > b) t0 = b - span;
     state.t0 = t0; state.t1 = t0 + span;
@@ -386,19 +432,46 @@
   function wireTimeline() {
     const cv = $('timeline');
     let drag = null;
+    const plotX = (x) => Math.max(PAD.left, Math.min(cv.clientWidth - PAD.right, x));
+    // the stretch being dragged out, drawn over the traces
+    const drawSelection = () => {
+      if (!state.sel) return;
+      const g = cv.getContext('2d'), a = Math.min(state.sel.x0, state.sel.x1), b = Math.max(state.sel.x0, state.sel.x1);
+      const top = PAD.top, bottom = cv.clientHeight - PAD.bottom;
+      g.save();
+      g.globalAlpha = 0.14; g.fillStyle = css.ink; g.fillRect(a, top, b - a, bottom - top);
+      g.globalAlpha = 1; g.strokeStyle = css.ink; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(a + 0.5, top); g.lineTo(a + 0.5, bottom); g.moveTo(b - 0.5, top); g.lineTo(b - 0.5, bottom); g.stroke();
+      g.font = '500 12px Barlow, system-ui, sans-serif'; g.fillStyle = css.ink; g.textBaseline = 'top'; g.textAlign = 'center';
+      const secs = Math.abs(tOf(b, cv.clientWidth) - tOf(a, cv.clientWidth));
+      if (b - a > 44) g.fillText(secs < 60 ? secs.toFixed(1) + ' s' : clock(secs), (a + b) / 2, top + 4);
+      g.restore();
+    };
+    const showWhole = () => { $('wholeBtn').hidden = !state.log || (state.t0 <= state.log.t[0] + 1e-6 && state.t1 >= state.log.t[state.log.n - 1] - 1e-6); };
+    const wholeRide = () => {
+      if (!state.log) return;
+      state.t0 = state.log.t[0]; state.t1 = Math.max(state.t0 + 1, state.log.t[state.log.n - 1]);
+      drawTimeline(); showWhole();
+    };
+    $('wholeBtn').addEventListener('click', wholeRide);
     cv.addEventListener('pointerdown', (e) => {
+      if (!state.log) return;
       cv.setPointerCapture(e.pointerId);
-      drag = { x: e.offsetX, t0: state.t0, t1: state.t1, moved: false };
+      // shift, or any button but the main one, slides the view; a plain drag marks out a stretch to zoom into
+      drag = { x: e.offsetX, t0: state.t0, t1: state.t1, moved: false, slide: e.shiftKey || e.button !== 0 };
     });
     cv.addEventListener('pointermove', (e) => {
       if (!state.log) return;
       if (drag) {
         const dx = e.offsetX - drag.x;
         if (Math.abs(dx) > 4) drag.moved = true;
-        if (drag.moved) {
+        if (drag.moved && drag.slide) {
           const dt = (dx / (cv.clientWidth - PAD.left - PAD.right)) * (drag.t1 - drag.t0);
           clampView(drag.t0 - dt, drag.t1 - dt);
           drawTimeline();
+        } else if (drag.moved) {
+          state.sel = { x0: plotX(drag.x), x1: plotX(e.offsetX) };
+          drawTimeline(); drawSelection();
         }
       } else if (!state.pinned) {
         setCursor(Log.indexAt(state.log, tOf(e.offsetX, cv.clientWidth)));
@@ -409,22 +482,25 @@
         const i = Log.indexAt(state.log, tOf(e.offsetX, cv.clientWidth));
         // a click holds the cursor where it is; a second click lets it follow the pointer again
         setCursor(i, !state.pinned);
+      } else if (drag && state.sel) {
+        const a = tOf(Math.min(state.sel.x0, state.sel.x1), cv.clientWidth), b = tOf(Math.max(state.sel.x0, state.sel.x1), cv.clientWidth);
+        state.sel = null;
+        if (b - a > 0) clampView(a, b);
+        drawTimeline();
       }
-      drag = null;
+      drag = null; showWhole();
     });
+    cv.addEventListener('pointercancel', () => { drag = null; state.sel = null; drawTimeline(); });
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag) { drag = null; state.sel = null; drawTimeline(); } });
     cv.addEventListener('wheel', (e) => {
       if (!state.log) return;
       e.preventDefault();
       const t = tOf(e.offsetX, cv.clientWidth);
       const k = e.deltaY > 0 ? 1.25 : 0.8;
       clampView(t - (t - state.t0) * k, t + (state.t1 - t) * k);
-      drawTimeline();
+      drawTimeline(); showWhole();
     }, { passive: false });
-    cv.addEventListener('dblclick', () => {
-      if (!state.log) return;
-      state.t0 = state.log.t[0]; state.t1 = Math.max(state.t0 + 1, state.log.t[state.log.n - 1]);
-      drawTimeline();
-    });
+    cv.addEventListener('dblclick', wholeRide);
     cv.addEventListener('keydown', (e) => {
       if (!state.log || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
       e.preventDefault();
@@ -524,7 +600,7 @@
 
   function gridScale() {
     const mode = modesOnOffer(state.source)[state.gridMode];
-    const a = state.source === CHIP ? state.chip[mode.key] : state.source === AGAINST ? state.cmp[mode.key] : state.cells[mode.key];
+    const a = valuesFor(mode.key);
     if (mode.diverging) {
       let m = 0;
       for (let k = 0; k < a.length; k++) if (a[k] === a[k] && Math.abs(a[k]) > m) m = Math.abs(a[k]);
@@ -549,13 +625,13 @@
     if (!state.cells || !(state.log || state.chip)) return;
     const solid = state.gridView === 1;
     $('grid').hidden = solid; $('surface').hidden = !solid;
-    $('gridHint').textContent = GRID_VIEWS[state.gridView].hint.replace('Only cells this ride visited are drawn. ', state.source === CHIP ? '' : 'Only cells this ride visited are drawn. ')
+    $('gridHint').textContent = GRID_VIEWS[state.gridView].hint.replace('Only cells this ride visited are drawn. ', state.source === CHIP || state.source === PAIR ? '' : 'Only cells this ride visited are drawn. ')
       .replace(/ The (ringed cell|red needle) is where the cursor is\./, state.log ? '$&' : '');
     writeGridNote();
     const sc = solid ? drawSurface() : drawFlat();
     $('gridLegend').innerHTML = '<span>' + num(sc.lo, sc.mode.digits) + '</span><span class="bar" style="background:linear-gradient(90deg,' +
       sc.ramp.join(',') + ')"></span><span>' + num(sc.hi, sc.mode.digits) + ' ' + sc.mode.unit + '</span><span>(' + sc.mode.note +
-      (state.source === CHIP && state.log ? '; dots mark the cells this ride used' : '') + ')</span>';
+      ((state.source === CHIP || state.source === PAIR) && state.log ? '; dots mark the cells this ride used' : '') + ')</span>';
   }
 
   function drawFlat() {
@@ -576,7 +652,7 @@
     for (let t = 0; t < 16; t++) g.fillText(degLabel(grid.deg[t]), GP.left - 6, GP.top + (15 - t) * ch + ch / 2);
     g.textAlign = 'center';
     for (let rp = 0; rp < 16; rp += 2) g.fillText((grid.rpm[rp] / 1000).toFixed(grid.rpm[rp] % 1000 ? 1 : 0), GP.left + rp * cw + cw / 2, h - GP.bottom + 12);
-    if (state.source === CHIP) usedDots(g, (k) => ({ x: GP.left + (k % 16) * cw + cw / 2, y: GP.top + (15 - (k >> 4)) * ch + ch / 2 }));
+    if (state.source === CHIP || state.source === PAIR) usedDots(g, (k) => ({ x: GP.left + (k % 16) * cw + cw / 2, y: GP.top + (15 - (k >> 4)) * ch + ch / 2 }));
     // where the cursor is: a yellow ring with a dark edge, readable on any cell colour
     const cell = state.cells.cellOf[state.cursor];
     if (cell >= 0) {
@@ -611,11 +687,16 @@
         : 'not visited in this log');
     }
     if (chip && (chip.fuel || chip.spark)) {
-      lines.push('table: ' + [chip.fuel ? 'fuel ' + chip.fuel[k] : null, chip.spark ? 'spark ' + num(chip.spark[k], 1) + '°' : null].filter(Boolean).join(', '));
+      lines.push((state.pair ? 'first chip: ' : 'table: ') + [chip.fuel ? 'fuel ' + chip.fuel[k] : null, chip.spark ? 'spark ' + num(chip.spark[k], 1) + '°' : null].filter(Boolean).join(', '));
+    }
+    if (chip && state.pair) {
+      const p = state.pair, b = state.chipB;
+      lines.push('second chip: ' + [p.fuelB ? 'fuel ' + num(p.fuelB[k], p.sameAxes ? 0 : 1) : null, p.sparkB ? 'spark ' + num(p.sparkB[k], 1) + '°' : null].filter(Boolean).join(', '));
+      lines.push('change: ' + [p.fuelB ? 'fuel ' + signed(p.fuelPct[k], 1) + '%' : null, p.sparkB ? 'spark ' + signed(p.sparkDiff[k], 1) + '°' : null].filter(Boolean).join(', '));
     }
     if (chip && state.cmp && c.count[k]) {
       const fp = state.cmp.fuelPct[k], sd = state.cmp.sparkDiff[k];
-      lines.push('against the table: fuel ' + signed(fp, 1) + (fp === fp ? '%' : '') + ', spark ' + signed(sd, 1) + (sd === sd ? '°' : ''));
+      lines.push('ride against the ' + (state.pair ? 'first chip' : 'table') + (state.band ? ', ' + BANDS[state.band].key : '') + ': fuel ' + signed(fp, 1) + (fp === fp ? '%' : '') + ', spark ' + signed(sd, 1) + (sd === sd ? '°' : ''));
     }
     return '<b>' + grid.rpm[k % 16] + ' rpm, ' + degLabel(grid.deg[k >> 4]) + '° throttle</b><br>' + lines.join('<br>');
   }
@@ -623,16 +704,29 @@
   /** Under the grid: how the comparison was made, and the cells standing furthest from the table. */
   function writeGridNote() {
     const note = $('gridNote');
-    note.hidden = state.source !== AGAINST;
+    note.hidden = state.source !== AGAINST && state.source !== PAIR;
     if (note.hidden) return;
-    const mode = modesOnOffer(AGAINST)[state.gridMode], a = state.cmp[mode.key], grid = activeGrid();
-    const top = Array.from({ length: 256 }, (_, k) => k).filter((k) => a[k] === a[k]).sort((x, y) => Math.abs(a[y]) - Math.abs(a[x])).slice(0, 3)
+    const mode = modesOnOffer(state.source)[state.gridMode], a = valuesFor(mode.key), grid = activeGrid();
+    const top = Array.from({ length: 256 }, (_, k) => k).filter((k) => a[k] === a[k] && a[k] !== 0).sort((x, y) => Math.abs(a[y]) - Math.abs(a[x])).slice(0, 3)
       .map((k) => signed(a[k], 1) + mode.unit + ' at ' + grid.rpm[k % 16] + ' rpm, ' + degLabel(grid.deg[k >> 4]) + '°');
-    const fit = state.cmp.fit;
-    note.textContent = (state.sample ? 'The sample ride is invented and was not generated from this chip, so the differences below mean nothing. They are here to show the view. ' : '') + (mode.key === 'fuelPct'
+    if (state.source === PAIR) {
+      const p = state.pair, n = mode.key === 'fuelPct' ? p.fuelChanged : p.sparkChanged;
+      note.textContent = state.chipB.name + ' against ' + state.chip.name + ': ' +
+        (mode.key === 'fuelPct' ? 'fuel table values as a percentage over or under the first chip\'s.' : 'spark table values, second minus first, in degrees.') +
+        ' Orange is more in the second chip, blue is less. ' +
+        (n ? n + ' of 256 cells differ. Biggest: ' + top.join('; ') + '.' : 'The two tables are identical.') +
+        (p.sameAxes ? '' : ' The chips have different breakpoints, so the second was read at the first chip\'s breakpoints the way the ECU reads between cells.') +
+        ' Only the two main tables are compared; a chip can also differ in its trims, limits and code.';
+      return;
+    }
+    const fit = state.cmp.fit, c = state.cmp;
+    const band = state.band === 1 ? 'Cold running only, water below ' + c.warmFrom + ' °C (' + c.cold + ' samples). '
+      : state.band === 2 ? 'Warm running only, water at ' + c.warmFrom + ' °C or more (' + c.warm + ' samples). ' : '';
+    if (!top.length) { note.textContent = band + 'Not enough of it in this log to fill a cell.'; return; }
+    note.textContent = band + (state.sample ? 'The sample ride is invented and was not generated from this chip, so the differences below mean nothing. They are here to show the view. ' : '') + (mode.key === 'fuelPct'
       ? 'The table is in its own units and the log is in milliseconds, so a straight line was fitted through ' + fit.samples +
         (fit.warmOnly ? ' warm' : '') + ' samples: ' + fit.msPerCount.toFixed(4) + ' ms per table count, plus ' + fit.offsetMs.toFixed(2) +
-        ' ms. Each cell shows how far it sits from that line. Orange is more fuel than the table\'s share, blue is less. Warm-up, air temperature, pressure and battery corrections all land in here.'
+        ' ms. The line is the same whichever temperature is showing. Each cell shows how far it sits from that line. Orange is more fuel than the table\'s share, blue is less. Warm-up, air temperature, pressure and battery corrections all land in here.'
       : 'Each sample\'s logged advance, less what the table gives at that exact engine speed and throttle, averaged per cell. Orange is more advance than the table, blue is less.') +
       ' Cells with fewer than five samples are left out. Furthest from the table: ' + top.join('; ') + '.';
   }
@@ -750,7 +844,7 @@
       }
     });
 
-    if (state.source === CHIP) usedDots(g, (k) => pt[k]);
+    if (state.source === CHIP || state.source === PAIR) usedDots(g, (k) => pt[k]);
 
     // where the cursor is: a needle from the floor up to the surface
     const cell = state.cells.cellOf[state.cursor];
@@ -852,6 +946,8 @@
     $('chipBtn').addEventListener('click', () => $('chipInput').click());
     $('chipInput').addEventListener('change', (e) => { if (e.target.files[0]) openChipFile(e.target.files[0]); e.target.value = ''; });
     $('chipDrop').addEventListener('click', closeChip);
+    $('chipBDrop').addEventListener('click', closeSecondChip);
+    $('chipSwap').addEventListener('click', swapChips);
     chips($('viewChips'), GRID_VIEWS, () => state.gridView, (i) => { state.gridView = i; $('tip').hidden = true; drawGrid(); });
     wireSurface();
     $('gridSelect').addEventListener('change', (e) => {

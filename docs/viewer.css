@@ -157,6 +157,8 @@ body.dragging .empty, body.dragging .columns { outline: 3px solid var(--needle);
 #surface { cursor: grab; touch-action: none; }
 #surface.turning { cursor: grabbing; }
 #viewChips { margin-left: auto; }
+#wholeBtn { margin-left: auto; }
+#wholeBtn[hidden], button.quiet[hidden] { display: none; }
 .chips[hidden] { display: none; }
 button.quiet { padding: 4px 9px; font-size: 13px; border-width: 1px; border-color: var(--rule); }
 #chipLine, #gridNote { margin: 4px 0 8px; }

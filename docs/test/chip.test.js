@@ -97,4 +97,38 @@ assert(Math.abs(cmp.fuelPct[cellAt(7500, 60)]) < 1.5);
 assert(Math.abs(cmp.sparkDiff[cellAt(2500, 60)] - 4) < 0.2);
 assert(Math.abs(cmp.sparkDiff[cellAt(7000, 60)]) < 0.2);
 
+// Cold running, with a fifth more fuel, shows up under "cold" and stays out of "warm".
+const coldRows = rows.slice();
+for (let pass = 0; pass < 8; pass++) for (let rpm = 2000; rpm <= 4000; rpm += 250) {
+  const raw = 60, rp = C.position(chip.rpm, rpm), tp = C.position(chip.words, chip.lookup[raw]);
+  coldRows.push([(t += 0.066).toFixed(3), rpm, raw, (chip.lookup[raw] / 409.6).toFixed(1),
+    ((0.03 * C.bilinear(chip.fuel, rp, tp) + 0.6) * 1.2).toFixed(3), C.bilinear(chip.spark, rp, tp).toFixed(1), 30].join(','));
+}
+const mixed = L.parse(coldRows.join('\n'));
+const coldCmp = C.compare(mixed, chip, 'cold'), warmCmp = C.compare(mixed, chip, 'warm');
+assert(coldCmp.cold > 50 && coldCmp.warm > 1000);
+assert(coldCmp.fuelPct[cellAt(3500, 60)] > 15, 'cold enrichment: ' + coldCmp.fuelPct[cellAt(3500, 60)]);
+assert(Math.abs(warmCmp.fuelPct[cellAt(3500, 60)]) < 1.5);
+assert(coldCmp.fuelPct[cellAt(7500, 60)] !== coldCmp.fuelPct[cellAt(7500, 60)], 'never ridden cold, so nothing to show');
+assert(Math.abs(coldCmp.fit.msPerCount - warmCmp.fit.msPerCount) < 1e-12, 'the line is fitted on warm running whichever band is shown');
+
+// Chip against chip
+const other = fakeImage(0x10000, 0);
+other[0xF15E] = 220;                         // top rpm, wide open: 200 becomes 220
+other[0xF49D + 15 * 16 + 3] = 2 * 25 + 6;    // lowest rpm, fourth throttle column from the top: 3 degrees more
+const d = C.diff(chip, C.parse(other, 'other.bin'));
+assert(d.sameAxes);
+assert.strictEqual(d.fuelChanged, 1);
+assert.strictEqual(d.sparkChanged, 1);
+assert.strictEqual(d.fuelDelta[15 * 16 + 15], 20);
+assert(Math.abs(d.fuelPct[15 * 16 + 15] - 10) < 1e-9);
+assert.strictEqual(d.sparkDiff[12 * 16 + 0], 3);
+assert.strictEqual(C.diff(chip, chip).fuelChanged + C.diff(chip, chip).sparkChanged, 0);
+// different breakpoints: the second chip is read between its own
+const moved = fakeImage(0x10000, 0);
+for (let i = 0; i < 16; i++) { moved[0xF0BE + 2 * i] = ((9250 - 500 * i) * 4) >> 8; moved[0xF0BE + 2 * i + 1] = ((9250 - 500 * i) * 4) & 0xFF; }
+const dm = C.diff(chip, C.parse(moved, 'moved.bin'));
+assert(!dm.sameAxes);
+assert(Math.abs(dm.sparkDiff[3 * 16 + 5] + 0.5) < 1e-9, 'half a cell along a table rising one degree a cell: ' + dm.sparkDiff[3 * 16 + 5]);
+
 console.log('chip.js: all checks pass');

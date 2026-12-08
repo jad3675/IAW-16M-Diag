@@ -147,8 +147,10 @@
    * there is enough of it), and each cell shows how far, in percent, it sits from that line.
    * Samples with the injectors shut are left out.
    */
-  function compare(log, chip) {
+  function compare(log, chip, band) {
     const c = log.cols, n = log.n;
+    const inBand = new Uint8Array(n);
+    let cold = 0, warmRunning = 0;
     const sparkSum = new Float64Array(N * N), sparkN = new Int32Array(N * N);
     const fuelCell = new Int32Array(n).fill(-1), fuelTable = new Float64Array(n);
     let warm = 0, usable = 0;
@@ -158,9 +160,12 @@
       if (c.tps_raw && c.tps_raw[i] === c.tps_raw[i]) words = chip.lookup[Math.max(0, Math.min(255, Math.round(c.tps_raw[i])))];
       else if (c.tps_deg && c.tps_deg[i] === c.tps_deg[i]) words = c.tps_deg[i] * WORDS_PER_DEGREE;
       if (words !== words) continue;
+      const w = c.water_c ? c.water_c[i] : NaN;
+      if (w < WARM_C) cold++; else if (w >= WARM_C) warmRunning++;
+      inBand[i] = band === 'cold' ? w < WARM_C : band === 'warm' ? w >= WARM_C : 1;
       const rp = position(chip.rpm, c.rpm[i]), tp = position(chip.words, words);
       const cell = nearest(chip.words, words) * N + nearest(chip.rpm, c.rpm[i]);
-      if (chip.spark && c.advance_deg && c.advance_deg[i] === c.advance_deg[i]) {
+      if (inBand[i] && chip.spark && c.advance_deg && c.advance_deg[i] === c.advance_deg[i]) {
         sparkSum[cell] += c.advance_deg[i] - bilinear(chip.spark, rp, tp);
         sparkN[cell]++;
       }
@@ -192,7 +197,7 @@
         fit = { msPerCount: a, offsetMs: b, samples: m, warmOnly };
         const sum = new Float64Array(N * N), cnt = new Int32Array(N * N);
         for (let i = 0; i < n; i++) {
-          if (fuelCell[i] < 0) continue;
+          if (fuelCell[i] < 0 || !inBand[i]) continue;
           const want = a * fuelTable[i] + b;
           if (!(want > 0.05)) continue;
           sum[fuelCell[i]] += (100 * (c.inj_ms[i] - want)) / want;
@@ -201,10 +206,40 @@
         for (let k = 0; k < N * N; k++) if (cnt[k] >= MIN_SAMPLES) fuelPct[k] = sum[k] / cnt[k];
       }
     }
-    return { sparkDiff, fuelPct, fit };
+    return { sparkDiff, fuelPct, fit, cold, warm: warmRunning, warmFrom: WARM_C };
   }
 
-  const api = { problem, parse, position, bilinear, compare, defaultLookup, WORDS_PER_DEGREE };
+  /**
+   * What the second chip has that the first does not, cell by cell on the first chip's
+   * breakpoints: spark in degrees, fuel in table counts and as a percentage of the first chip's
+   * value. Where the two chips have different breakpoints the second is read between its own, the
+   * way the ECU would.
+   */
+  function diff(a, b) {
+    const same = (x, y) => x.length === y.length && x.every((v, i) => v === y[i]);
+    const sameAxes = same(a.rpm, b.rpm) && same(a.words, b.words);
+    const at = (m, k) => (sameAxes ? m[k] : bilinear(m, position(b.rpm, a.rpm[k % N]), position(b.words, a.words[Math.floor(k / N)])));
+    const fuelPct = new Float64Array(N * N).fill(NaN), fuelDelta = new Float64Array(N * N).fill(NaN);
+    const sparkDiff = new Float64Array(N * N).fill(NaN);
+    const fuelB = a.fuel && b.fuel ? new Float64Array(N * N) : null, sparkB = a.spark && b.spark ? new Float64Array(N * N) : null;
+    let fuelChanged = 0, sparkChanged = 0;
+    for (let k = 0; k < N * N; k++) {
+      if (fuelB) {
+        fuelB[k] = at(b.fuel, k);
+        fuelDelta[k] = fuelB[k] - a.fuel[k];
+        if (a.fuel[k] > 0) fuelPct[k] = (100 * fuelDelta[k]) / a.fuel[k];
+        if (Math.abs(fuelDelta[k]) >= 0.5) fuelChanged++;
+      }
+      if (sparkB) {
+        sparkB[k] = at(b.spark, k);
+        sparkDiff[k] = sparkB[k] - a.spark[k];
+        if (Math.abs(sparkDiff[k]) >= 0.25) sparkChanged++;
+      }
+    }
+    return { fuelPct, fuelDelta, sparkDiff, fuelB, sparkB, sameAxes, fuelChanged, sparkChanged };
+  }
+
+  const api = { problem, parse, position, bilinear, compare, diff, defaultLookup, WORDS_PER_DEGREE };
   root.M16Chip = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

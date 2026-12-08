@@ -36,7 +36,8 @@
     </p>
     <p>
       A chip image (a 32K or 64K <code>.bin</code> read from the ECU's EPROM) opens the same way.
-      Its fuel and spark tables are drawn on their own, or set against a log. It is not uploaded either.
+      Its fuel and spark tables are drawn on their own, or set against a log. Open a second one
+      to see what changed between two chips. They are not uploaded either.
     </p>
     <p id="error" class="error" role="alert" hidden></p>
   </section>
@@ -64,7 +65,8 @@
       <section class="panel traces" aria-label="Traces over time">
         <div class="panel-head">
           <h2>Traces</h2>
-          <p class="hint">Move over the traces to read values. Click to hold the cursor, scroll to zoom, drag to slide, double-click for the whole ride.</p>
+          <p class="hint">Drag across a stretch to zoom into it. Click to hold the cursor. Scroll zooms, shift and drag slides, double-click shows the whole ride.</p>
+          <button type="button" id="wholeBtn" class="quiet" hidden>Whole ride</button>
         </div>
         <canvas id="timeline" tabindex="0" aria-label="Engine speed, throttle, injector time, spark advance and road speed against time. Arrow keys move the cursor."></canvas>
         <dl class="readout" id="readout" aria-live="off"></dl>
@@ -86,6 +88,7 @@
             <h2>Fuel map grid</h2>
             <div class="chips" id="sourceChips" role="group" aria-label="Show values from" hidden></div>
             <div class="chips" id="gridChips" role="group" aria-label="Show in each cell"></div>
+            <div class="chips" id="bandChips" role="group" aria-label="Engine temperature" hidden></div>
             <div class="chips" id="viewChips" role="group" aria-label="Draw the grid as"></div>
           </div>
           <div class="grid-wrap">
@@ -102,6 +105,8 @@
               <option value="996">996</option>
             </select>
             <button type="button" id="chipDrop" class="quiet" hidden>Close the chip image</button>
+            <button type="button" id="chipSwap" class="quiet" hidden>Swap the chips</button>
+            <button type="button" id="chipBDrop" class="quiet" hidden>Close the second chip</button>
             <span class="hint" id="gridHint"></span>
           </div>
           <p class="hint" id="chipLine" hidden></p>
