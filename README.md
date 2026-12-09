@@ -44,7 +44,8 @@ fails to connect: the raw handshake is recorded there for exactly that reason.
 Things the first sessions taught:
 
 - The ECU ignores test mode, and so fault clearing, while the engine is turning.
-- Cranking on a weak battery can reset the ECU and drop the connection. Connect again once it runs.
+- Cranking on a weak battery can reset the ECU and drop the connection. The app now tries to
+  reconnect by itself for 90 seconds, and a recording in progress carries on.
 - The battery fault means the ECU saw under 6.1 V or over 15.5 V. It does not record which.
 
 Known unknowns:

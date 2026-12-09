@@ -640,7 +640,25 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                     } catch (e: EcuException) {
                         fails++
                         log("Live read failed ($fails): ${e.message}")
-                        if (fails >= 5) throw EcuException("Lost contact with the ECU")
+                        if (fails >= 5) {
+                            // Usually the starter pulling the battery down far enough to reset the
+                            // ECU, or the key going off. Either way, try to get the session back:
+                            // a recording in progress carries on with a gap in it.
+                            log("Lost contact with the ECU. Trying to reconnect")
+                            _ui.update { it.copy(conn = Conn.CONNECTING, status = "Reconnecting", pollHz = 0.0, cell = null) }
+                            try {
+                                ecu.connect(RECONNECT_WINDOW_MS, { s -> setStatus("Reconnecting. $s") }, { stop })
+                            } catch (e: EcuException) {
+                                throw EcuException(if (stop) "Disconnected" else "Lost contact with the ECU and could not reconnect")
+                            }
+                            log("Reconnected")
+                            runCatching { ecu.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
+                            _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected", echo = ecu.echo) }
+                            poller.reset()
+                            lastSample = 0L
+                            fails = 0
+                            firstLogged = false
+                        }
                     }
                 }
             } catch (e: InterruptedException) {
@@ -686,6 +704,9 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
 
 private const val DISPLAY_INTERVAL_NS = 400_000_000L
 
+/** How long to keep trying after contact is lost before giving the session up. */
+private const val RECONNECT_WINDOW_MS = 90_000L
+
 /** Exponential smoothing for the fast-moving values; slow ones pass straight through. */
 private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.copy(
     rpm = if (next.rpm == 0 || rpm == 0) next.rpm else (rpm + a * (next.rpm - rpm)).toInt(),
@@ -695,5 +716,5 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.8.2"
+    const val VERSION = "0.8.3"
 }

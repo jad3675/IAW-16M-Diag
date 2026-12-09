@@ -49,6 +49,27 @@ class AppSmokeTest {
         assertTrue("water ${d.waterTempC}", d.waterTempC in 0..120)
     }
 
+    /** A starter dragging the battery down resets the ECU mid-session. The app should get the link back unaided. */
+    @Test fun sessionSurvivesAnEcuReset() {
+        val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
+        val sim = SimEcu(lineEcho = true, testTimeScale = 0.3)
+        sim.powerOn()
+        sim.engineRunning = true
+        vm.connectForTest(sim, SimTrack()::advance)
+        waitFor("connection") { vm.ui.value.conn == Conn.CONNECTED && vm.ui.value.live != null }
+
+        sim.powerOff()
+        waitFor("the loss to be noticed", 20_000) { vm.ui.value.conn == Conn.CONNECTING }
+        assertTrue(vm.ui.value.status, vm.ui.value.status.startsWith("Reconnecting"))
+        sim.powerOn()
+        sim.engineRunning = true
+        waitFor("reconnection", 30_000) { vm.ui.value.conn == Conn.CONNECTED }
+        assertTrue(vm.logSnapshot().any { it.contains("Reconnected") })
+
+        vm.disconnect()
+        waitFor("disconnect") { vm.ui.value.conn == Conn.DISCONNECTED }
+    }
+
     @Test fun viewModelStarts() {
         val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
         assertEquals(Conn.DISCONNECTED, vm.ui.value.conn)
