@@ -36,7 +36,15 @@ class Ecu16M(
         val INIT_BYTES = byteArrayOf(0x0F, 0xAA.toByte(), 0xCC.toByte())
         const val INIT_GAP_MS = 108L
         const val REPLY_TIMEOUT_MS = 300
-        const val MIN_GAP_AFTER_REPLY_MS = 2L
+        /**
+         * Pause between a reply and the next request. The ECU does not need one: it receives on an
+         * interrupt and sends its reply from a 4.096 ms tick, so every millisecond spent here risks
+         * missing a tick and costing a whole one.
+         */
+        const val MIN_GAP_AFTER_REPLY_MS = 0L
+        /** The ECU answers from its real time interrupt, so a request costs a whole number of these. */
+        const val ECU_TICK_MS = 4.096
+        private const val TIMING_REPORT_EVERY = 1000
     }
 
     private fun sleep(ms: Long) {
@@ -252,13 +260,35 @@ class Ecu16M(
         sleep(MIN_GAP_AFTER_REPLY_MS - since)
     }
 
+    private var timedRequests = 0
+    private var turnaroundNanos = 0L
+    private var answerNanos = 0L
+
+    /**
+     * Keeps a running account of where each request's time goes and writes it to the log now and
+     * then: [turnaround] is ours (reply in hand to next request sent), [answer] is the wire and the ECU.
+     */
+    private fun noteTiming(turnaround: Long, answer: Long) {
+        if (turnaround > 50_000_000L) return   // a pause between samples, not part of a burst
+        turnaroundNanos += turnaround; answerNanos += answer
+        if (++timedRequests < TIMING_REPORT_EVERY) return
+        val ours = turnaroundNanos / 1e6 / timedRequests
+        val theirs = answerNanos / 1e6 / timedRequests
+        log("Timing over $timedRequests requests: %.1f ms each (%.1f ticks of the ECU): %.1f ms from reply to next request, %.1f ms from request to reply"
+            .format(ours + theirs, (ours + theirs) / ECU_TICK_MS, ours, theirs))
+        timedRequests = 0; turnaroundNanos = 0; answerNanos = 0
+    }
+
     private fun readVarOnce(code: Int): Int {
         require(code in 1..Var.LAST_VALID) { "request code out of range" }
         gapAfterReply()
+        val sent = System.nanoTime()
         t.write(byteArrayOf(code.toByte()))
         val need = if (echo) 2 else 1
         val r = t.read(need, REPLY_TIMEOUT_MS)
-        lastRxNanos = System.nanoTime()
+        val got = System.nanoTime()
+        if (lastRxNanos != 0L && r.size == need) noteTiming(sent - lastRxNanos, got - sent)
+        lastRxNanos = got
         if (r.size < need) throw EcuException("No reply to request ${code.hex2()}h")
         if (echo && (r[0].toInt() and 0xFF) != code) throw EcuException("Garbled echo for request ${code.hex2()}h: ${r.hex()}")
         return r[need - 1].toInt() and 0xFF

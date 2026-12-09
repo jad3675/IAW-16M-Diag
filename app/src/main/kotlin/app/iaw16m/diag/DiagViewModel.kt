@@ -694,5 +694,5 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.8.0"
+    const val VERSION = "0.8.1"
 }
