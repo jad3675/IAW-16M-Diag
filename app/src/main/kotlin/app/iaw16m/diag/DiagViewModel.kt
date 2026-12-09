@@ -402,20 +402,47 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         refreshLogs()
     }
 
+    /** Name for a copy of a log that has had the position taken out, so the two cannot be mixed up. */
+    private fun noPositionName(name: String) = name.removeSuffix(".csv") + "_no_position.csv"
+
+    private fun writeLog(f: LogFile, withPosition: Boolean, out: java.io.OutputStream) {
+        if (withPosition) {
+            f.file.inputStream().use { it.copyTo(out) }
+        } else {
+            f.file.bufferedReader().useLines { lines ->
+                val w = out.bufferedWriter()
+                for (line in CsvLog.withoutPosition(lines)) { w.write(line); w.write("\n") }
+                w.flush()
+            }
+        }
+    }
+
+    /**
+     * The file to hand to another app. With the position left out that is a copy in the cache,
+     * which Android is free to clear; the recording itself is never altered.
+     */
+    fun fileToShare(f: LogFile, withPosition: Boolean): File {
+        if (withPosition) return f.file
+        val dir = File(getApplication<Application>().cacheDir, "shared").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        return File(dir, noPositionName(f.name)).also { copy -> copy.outputStream().use { writeLog(f, false, it) } }
+    }
+
     /** Copies a log into the phone's Downloads folder, where a file manager or a PC over USB can see it. */
-    fun saveToDownloads(f: LogFile) {
+    fun saveToDownloads(f: LogFile, withPosition: Boolean = true) {
         if (Build.VERSION.SDK_INT < 29) return
         val app = getApplication<Application>()
+        val name = if (withPosition) f.name else noPositionName(f.name)
         val msg = try {
             val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, f.name)
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, "text/csv")
                 put(MediaStore.Downloads.RELATIVE_PATH, "Download/16M Diag")
             }
             val uri = app.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("the phone refused the file")
-            app.contentResolver.openOutputStream(uri)!!.use { out -> f.file.inputStream().use { it.copyTo(out) } }
-            "Copied ${f.name} to Download/16M Diag"
+            app.contentResolver.openOutputStream(uri)!!.use { out -> writeLog(f, withPosition, out) }
+            "Copied $name to Download/16M Diag"
         } catch (e: Exception) {
             "Could not copy to Downloads: ${e.message}"
         }
@@ -667,5 +694,5 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.7.2"
+    const val VERSION = "0.8.0"
 }

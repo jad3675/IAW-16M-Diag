@@ -65,19 +65,23 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun shareFile(f: LogFile) {
-        val uri = runCatching { FileProvider.getUriForFile(this, "app.iaw16m.diag.files", f.file) }.getOrElse {
-            vm.log("Could not share ${f.name}: ${it.message}")
+    private fun shareFile(f: LogFile, withPosition: Boolean) {
+        val file = runCatching { vm.fileToShare(f, withPosition) }.getOrElse {
+            vm.log("Could not prepare ${f.name} for sharing: ${it.message}")
+            return
+        }
+        val uri = runCatching { FileProvider.getUriForFile(this, "app.iaw16m.diag.files", file) }.getOrElse {
+            vm.log("Could not share ${file.name}: ${it.message}")
             return
         }
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/csv"
-            putExtra(Intent.EXTRA_SUBJECT, f.name)
+            putExtra(Intent.EXTRA_SUBJECT, file.name)
             putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = ClipData.newRawUri(f.name, uri)
+            clipData = ClipData.newRawUri(file.name, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        startActivity(Intent.createChooser(send, "Share ${f.name}"))
+        startActivity(Intent.createChooser(send, "Share ${file.name}"))
     }
 
     private fun shareLog() {

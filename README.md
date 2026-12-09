@@ -26,17 +26,25 @@ them: `SCREENSHOT_DIR=docs/screenshots ./gradlew :app:testDebugUnitTest --tests 
 
 ## Status
 
-**Not yet proven on a motorcycle.** The protocol was worked out from documentation and a firmware
-disassembly, and the whole app runs against a simulated ECU in the test suite. It has not yet
-completed a session with a real ECU. Treat it as a beta until this paragraph changes, and send the
-Log tab's output if it fails to connect: the raw handshake is recorded there for exactly that reason.
+**Proven on one motorcycle, in a garage.** The protocol was worked out from documentation and a
+firmware disassembly, and the whole app runs against a simulated ECU in the test suite. On
+9 December 2026 it held its first session with a real ECU: a Ducati 916 with an aftermarket chip,
+through an FT232R KKL cable. It connected, showed live data, and recorded a log at idle whose
+injector times agree with the chip's fuel map and warm-up table.
+
+That is all that has been proven. Still untried on a bike: the actuator tests, clearing faults,
+recording a ride, and the changes made in 0.8.0 in response to that session (faster polling, the
+stricter connection check). Treat it as a beta, and send the Log tab's output if it fails to
+connect: the raw handshake is recorded there for exactly that reason.
 
 Known unknowns:
 
 - Other makes that used the 1.6M (Moto Guzzi and others). The handshake should be the same, but
   what each value means and how it is scaled may not be. Untested; reports and logs are welcome.
 - Whether every KKL cable works without the L-line connected.
-- Whether aftermarket chips that altered the firmware still answer diagnostics.
+- Whether aftermarket chips that altered the firmware still answer diagnostics. One that changed
+  only the tables does.
+- The barometer's scaling. The one bike tried reads about 60 mmHg lower than the weather says.
 - Screen-off recording on Android 14 and later, which is strict about background services.
 
 ## What it does
@@ -63,6 +71,9 @@ One CSV row per ECU sample, about 15 a second. Columns:
 - `rpm_per_kmh` is constant in any one gear, so it tells you the gear without a gear sensor.
 - Injector time is the horizontal cylinder's. The stock protocol does not expose the vertical one.
 - Logs are saved in the app's own folder. Share them, or copy them to Downloads, from the Record tab.
+- A log records where the bike was, to the metre, including where the ride started. Share and
+  Save both ask whether to include position. Without it the two position columns are left empty
+  in the copy that leaves the app; road speed and everything from the ECU stay.
 
 ### Map views
 
@@ -82,6 +93,8 @@ chips vary, so for an exact match load an EPROM dump of the chip that is in the 
 Load image**, then pick a 32 or 64 kB `.bin`.
 
 - Breakpoints, the throttle lookup, and the fuel and spark maps are read from the image.
+- The Fuel map and Spark map views on the Record tab stay off until an image is loaded, because
+  the app carries no table values of its own.
 - Map values are only shown if they behave like a map. An unfamiliar firmware layout loads with
   breakpoints only, never with nonsense numbers.
 - Blank dumps and files damaged by being handled as text (no zero bytes anywhere) are refused, with
@@ -161,11 +174,14 @@ To run it locally: `python3 -m http.server --directory docs`. Its arithmetic is 
 
 ## Using it
 
-1. Connect cable, adapter and battery clips. Plug into the phone.
+1. Connect cable, adapter and battery clips. Plug into the phone. The clips matter: a K-line
+   adapter's line driver runs from the bike's battery, not from USB. Without them the app reports
+   that the adapter cannot hear itself.
 2. Open the app and tap **Connect**. Allow USB access when asked.
 3. If the ECU does not answer at once, the app asks you to switch the ignition off, wait five
    seconds, and switch it on with the kill switch at RUN. The ECU announces itself at power-on and
-   the app answers.
+   the app answers. If the fuel pump does not prime at key-on, the ECU is not running and nothing
+   will answer: look at the battery, the ECU plug and the chip before the cable.
 4. For logging, tap **Record**. The first time, Android asks for location (for GPS speed) and
    notification permission. Declining location still records, without GPS columns.
 

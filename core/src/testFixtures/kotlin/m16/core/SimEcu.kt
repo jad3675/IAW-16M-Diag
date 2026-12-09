@@ -26,6 +26,8 @@ class SimEcu(
     @Volatile var engineRunning = false
     /** With the engine running, wander around the map as if the bike were being ridden. */
     @Volatile var riding = false
+    /** Both temperature sensors read FFh, as they do when disconnected. */
+    @Volatile var sensorsUnplugged = false
     private var ecuBaud = 1200
     private var connectIdx = 0
     private var lastCharNanos = 0L
@@ -105,8 +107,8 @@ class SimEcu(
                 else -> 16 + (1.4 * sin(t * 0.4)).toInt()
             }
             Var.BARO -> 249
-            Var.AIR_TEMP -> air.toInt() + TEMP_OFFSET_C
-            Var.WATER_TEMP -> water.toInt() + TEMP_OFFSET_C
+            Var.AIR_TEMP -> if (sensorsUnplugged) 0xFF else air.toInt() + TEMP_OFFSET_C
+            Var.WATER_TEMP -> if (sensorsUnplugged) 0xFF else water.toInt() + TEMP_OFFSET_C
             Var.TPS -> tpsRaw
             Var.BATTERY -> (batt / 0.0625).toInt()
             Var.TPS_TRIM -> 0x80

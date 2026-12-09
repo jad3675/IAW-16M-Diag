@@ -20,10 +20,13 @@ class UsbTransport(
     private val io: SerialInputOutputManager
     val isFtdi = driver is FtdiSerialDriver
 
-    override val description: String =
+    private val adapter: String =
         "${driver.javaClass.simpleName.removeSuffix("SerialDriver")} " +
             "%04X:%04X".format(driver.device.vendorId, driver.device.productId) +
             (driver.device.productName?.let { " ($it)" } ?: "")
+    private var latencyNote = ""
+
+    override val description: String get() = adapter + latencyNote
 
     init {
         port.open(connection)
@@ -31,7 +34,13 @@ class UsbTransport(
         runCatching { port.dtr = true }
         runCatching { port.rts = true }
         // FTDI chips hold received bytes for 16 ms by default; that would cap the poll rate.
-        (port as? FtdiSerialDriver.FtdiSerialPort)?.let { runCatching { it.latencyTimer = 1 } }
+        // Measured on the bike: with the default every request took 16.4 ms and logging ran at 7 rows a second.
+        (port as? FtdiSerialDriver.FtdiSerialPort)?.let { ftdi ->
+            latencyNote = runCatching {
+                ftdi.latencyTimer = 1
+                ", latency timer ${ftdi.latencyTimer} ms"
+            }.getOrElse { ", latency timer could not be set (${it.message}); expect about 7 rows a second" }
+        }
         io = SerialInputOutputManager(port, object : SerialInputOutputManager.Listener {
             override fun onNewData(data: ByteArray) {
                 for (b in data) rx.add(b)

@@ -63,6 +63,18 @@ class AppSmokeTest {
         vm.stopRecording()
         val log = vm.ui.value.logs.first()
         assertTrue(log.file.readLines().size > 20)
+        // a copy for sharing with the position left out: same rows and columns, the two position columns empty
+        val original = log.file.readLines()
+        val bare = vm.fileToShare(log, withPosition = false)
+        assertTrue(bare.name.endsWith("_no_position.csv"))
+        val lines = bare.readLines()
+        assertEquals(original.size, lines.size)
+        val head = lines[0].split(",")
+        val lat = head.indexOf("gps_lat"); val lon = head.indexOf("gps_lon")
+        assertTrue(lat > 0 && lon > 0)
+        assertTrue(lines.drop(1).all { it.split(",").let { c -> c.size == head.size && c[lat].isEmpty() && c[lon].isEmpty() } })
+        assertEquals(log.file, vm.fileToShare(log, withPosition = true))
+        assertEquals("the recording itself is not altered", original, log.file.readLines())
         vm.openTrack(log)
         waitFor("track") { vm.ui.value.track != null }
         assertTrue(vm.ui.value.track!!.points.size >= 2)
@@ -76,7 +88,7 @@ class AppSmokeTest {
 
     @Test fun everyScreenDraws() {
         val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
-        compose.setContent { App(vm, onShareLog = {}, onRecord = { vm.startRecording() }, onShareFile = {}, onLoadChip = {}) }
+        compose.setContent { App(vm, onShareLog = {}, onRecord = { vm.startRecording() }, onShareFile = { _, _ -> }, onLoadChip = {}) }
         compose.onNodeWithText("Connect").assertExists()
         compose.onNodeWithText("Demo").assertDoesNotExist()
         connectSimulated(vm)
@@ -87,6 +99,10 @@ class AppSmokeTest {
         }
         compose.onAllNodesWithText("Faults", substring = true)[0].performClick()
         compose.waitForIdle()
+        // with no chip image loaded, the record screen says why the fuel and spark views are off
+        compose.onAllNodesWithText("Record", substring = true)[0].performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("no chip image is loaded", substring = true).assertExists()
         // full-screen tools
         compose.runOnUiThread { vm.showSurface(true) }
         compose.waitForIdle()
@@ -110,7 +126,7 @@ class AppSmokeTest {
 
     @Test fun compareAndStreetMapScreensDraw() {
         val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
-        compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = {}, onLoadChip = {}) }
+        compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
         connectSimulated(vm)
         val first = recordOne(vm, 60)
         val second = recordOne(vm, 60)

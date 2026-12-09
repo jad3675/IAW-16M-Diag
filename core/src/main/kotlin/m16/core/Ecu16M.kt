@@ -20,6 +20,14 @@ class Ecu16M(
     var wakeCode: ByteArray? = null
         private set
 
+    /**
+     * Whether the adapter read back the handshake bytes it sent. A K-line adapter always does,
+     * because sending and receiving share one wire, so false means its line driver has no power
+     * or is not connected. Null until a handshake has been tried.
+     */
+    var heardOwnBytes: Boolean? = null
+        private set
+
     private var lastRxNanos = 0L
 
     companion object {
@@ -28,7 +36,7 @@ class Ecu16M(
         val INIT_BYTES = byteArrayOf(0x0F, 0xAA.toByte(), 0xCC.toByte())
         const val INIT_GAP_MS = 108L
         const val REPLY_TIMEOUT_MS = 300
-        const val MIN_GAP_AFTER_REPLY_MS = 5L
+        const val MIN_GAP_AFTER_REPLY_MS = 2L
     }
 
     private fun sleep(ms: Long) {
@@ -52,7 +60,7 @@ class Ecu16M(
         t.setBaud(BAUD_DIAG)
         sleep(40)
         t.purge()
-        if (probeUnknownEcho()) {
+        if (probeUnknownEcho() && believable()) {
             log("ECU answered at $BAUD_DIAG baud without a handshake")
             status("Connected")
             return
@@ -64,7 +72,10 @@ class Ecu16M(
             return
         }
 
-        status("Turn the ignition off, wait five seconds, then on (kill switch to RUN)")
+        status(
+            if (heardOwnBytes == false) "The adapter cannot hear itself. Check its 12 V and ground clips, then the ignition"
+            else "Turn the ignition off, wait five seconds, then on (kill switch to RUN)"
+        )
         // The wake-up code is only sent once, at power-on, and is easy to miss. So alternate:
         // listen for it for a few seconds, and if nothing came, try the handshake anyway.
         val deadline = System.nanoTime() + waitForKeyMs * 1_000_000
@@ -93,7 +104,13 @@ class Ecu16M(
             when {
                 cancelled() -> "Cancelled"
                 sawWake -> "ECU sent its wake-up code but did not accept the handshake"
-                else -> "No answer from the ECU"
+                heardOwnBytes == false ->
+                    "The adapter cannot hear its own bytes, so nothing is reaching the diagnostic line. " +
+                        "A K-line adapter's line driver runs from the bike's battery: check its 12 V and ground clips."
+                else ->
+                    "No answer from the ECU. The adapter itself is working. Check the ignition is on with the kill " +
+                        "switch at RUN, the 3-pin plug is fully home, and that the fuel pump primes at key-on. " +
+                        "If it does not prime, the ECU is not running."
             }
         )
     }
@@ -133,14 +150,19 @@ class Ecu16M(
         log("TX @1200: ${INIT_BYTES.hex()}")
         sleep(150)
         val back = t.read(16, 20)
-        log("Handshake readback: ${if (back.isEmpty()) "nothing" else back.hex()}")
+        // The three bytes should be in what came back, in order, whatever else the ECU mixed in.
+        var want = 0
+        for (b in back) if (want < INIT_BYTES.size && b == INIT_BYTES[want]) want++
+        heardOwnBytes = want == INIT_BYTES.size
+        log("Handshake readback: ${if (back.isEmpty()) "nothing" else back.hex()}" +
+            if (heardOwnBytes == true) "" else " (the adapter did not hear its own bytes)")
         t.setBaud(BAUD_DIAG)
         sleep(40)
         t.purge()
         // What came back during the handshake cannot be trusted to show whether the line echoes:
         // if the ignition was switched on a moment ago, the ECU's own power-on bytes are mixed in
         // with it. So the question is settled afterwards, by watching how real requests behave.
-        val ok = probeUnknownEcho()
+        val ok = probeUnknownEcho() && believable()
         if (ok) log("Line echo ${if (echo) "present" else "absent"}")
         return ok
     }
@@ -158,12 +180,44 @@ class Ecu16M(
         return false
     }
 
+    /**
+     * A dead or unpowered line does not read as silence. Stray pulses come back as FFh, or FFh with
+     * one bit knocked out, and they come back once per byte sent, which looks just like an ECU
+     * answering. A running ECU never answers everything that way: battery voltage, throttle and
+     * spark advance alone rule it out. So a handful of values are read and the session is refused
+     * if they are all of that kind.
+     */
+    private fun believable(): Boolean {
+        val codes = intArrayOf(Var.BATTERY, Var.WATER_TEMP, Var.AIR_TEMP, Var.TPS, Var.BARO, Var.ADVANCE)
+        val got = try {
+            codes.map { readVarOnce(it) }
+        } catch (e: EcuException) {
+            log("The answers stopped straight away (${e.message}); not treating that as an ECU")
+            return false
+        }
+        val noise = got.count { Integer.bitCount(it xor 0xFF) <= 1 }
+        if (noise >= codes.size - 1) {
+            log("Replies ${got.joinToString(" ") { it.hex2() }} are line noise, not an ECU: " +
+                "the adapter has no 12 V supply or the diagnostic line is not connected")
+            return false
+        }
+        return true
+    }
+
     /** Used before any handshake, when it is not yet known whether the line echoes. */
     private fun probeUnknownEcho(): Boolean {
+        val seen = ArrayList<String>()
+        val ok = probeUnknownEcho(seen)
+        if (!ok && seen.any { !it.endsWith("nothing") }) log("No usable answer at $BAUD_DIAG baud: ${seen.joinToString(", ")}")
+        return ok
+    }
+
+    private fun probeUnknownEcho(seen: MutableList<String>): Boolean {
         fun ask(code: Int): ByteArray {
             t.purge()
             t.write(byteArrayOf(code.toByte()))
             val r = t.read(2, 150)
+            seen += "${code.hex2()}h got ${if (r.isEmpty()) "nothing" else r.hex()}"
             sleep(MIN_GAP_AFTER_REPLY_MS)
             return r
         }
@@ -292,7 +346,8 @@ class Ecu16M(
         progress("Entering test mode")
         val a = sendForReply(0xAA, 600)
         log("Test mode request: reply ${a?.hex2() ?: "none"}")
-        if (a != 0xAA) throw EcuException("ECU refused test mode. It does that while the engine is turning.")
+        if (a == null) throw EcuException("No answer to the test mode request")
+        if (a != 0xAA) throw EcuException("ECU did not accept test mode (it answered ${a.hex2()}h). It refuses while the engine is turning.")
 
         val c = sendForReply(test.code, 600)
         log("Test ${test.code.hex2()}h: reply ${c?.hex2() ?: "none"}")

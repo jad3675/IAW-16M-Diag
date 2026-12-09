@@ -467,4 +467,74 @@ class EcuTest {
             }
         }
     }
+
+    /** A line with nothing driving it: every byte sent comes back as one byte of the given noise, and nothing else. */
+    private class DeadLine(private val echoes: Boolean, private val noise: (Int) -> Int?) : Transport {
+        override val description = "dead line"
+        private val rx = java.util.concurrent.LinkedBlockingQueue<Byte>()
+        private var n = 0
+        override fun setBaud(baud: Int) {}
+        override fun write(bytes: ByteArray) {
+            for (b in bytes) {
+                if (echoes) rx.add(b)
+                noise(n++)?.let { rx.add(it.toByte()) }
+            }
+        }
+        override fun read(max: Int, timeoutMs: Int): ByteArray {
+            val out = ArrayList<Byte>()
+            val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+            while (out.size < max) {
+                val left = deadline - System.nanoTime()
+                val b = (if (left > 0) rx.poll(left, java.util.concurrent.TimeUnit.NANOSECONDS) else rx.poll()) ?: break
+                out += b
+            }
+            return out.toByteArray()
+        }
+        override fun purge() = rx.clear()
+        override fun close() {}
+    }
+
+    @Test fun lineNoiseIsNotMistakenForAnEcu() {
+        // What an unpowered K-line adapter really returned on the bike: FFh, now and then with one bit missing.
+        val pattern = intArrayOf(0xFF, 0xFF, 0xDF, 0xFF, 0xEF, 0xFF, 0xF7, 0xFF, 0xBF)
+        val lines = ArrayList<String>()
+        val ecu = Ecu16M(DeadLine(echoes = false) { pattern[it % pattern.size] }) { lines += it }
+        val e = assertFailsWith<EcuException> { ecu.connect(1_500, {}) }
+        assertTrue(e.message!!.contains("cannot hear its own bytes"), e.message)
+        assertTrue(lines.any { it.contains("line noise") }, lines.joinToString("\n"))
+        assertEquals(false, ecu.heardOwnBytes)
+    }
+
+    @Test fun aWorkingAdapterWithNoEcuSaysSo() {
+        val ecu = Ecu16M(DeadLine(echoes = true) { null })
+        val e = assertFailsWith<EcuException> { ecu.connect(1_500, {}) }
+        assertTrue(e.message!!.contains("The adapter itself is working"), e.message)
+        assertEquals(true, ecu.heardOwnBytes)
+    }
+
+    @Test fun aRealEcuWithDeadSensorsStillConnects() {
+        // Unplugged temperature sensors read FFh. Two such values among six must not look like noise.
+        val sim = SimEcu(lineEcho = true)
+        sim.sensorsUnplugged = true
+        sim.powerOn()
+        Thread.sleep(500)
+        val ecu = Ecu16M(sim)
+        ecu.connect(3_000, {})
+        assertEquals(200, ecu.readLive().waterTempC)
+        assertTrue(ecu.readLive().batteryV > 8.0)
+    }
+
+    @Test fun positionCanBeLeftOutOfALog() {
+        val d = LiveData(5100, 2.304, 28.5, 747, 24, 85, 120, 13.94, 128, 0x06)
+        val row = CsvLog.row(1.0, d, PhoneData(speedKmh = 102.0, lat = 39.1, lon = -84.4, accuracyM = 4.0, accelX = 0.5, accelY = -1.25, accelZ = 0.0))
+        val out = CsvLog.withoutPosition(sequenceOf(CsvLog.HEADER, row, "")).toList()
+        assertEquals(CsvLog.HEADER, out[0])
+        assertEquals(row.split(",").size, out[1].split(",").size)
+        assertFalse(out[1].contains("39.1"))
+        assertFalse(out[1].contains("-84.4"))
+        assertTrue(out[1].contains(",102.0,50.0,,,4.0,0.50,-1.25,0.00"), out[1])
+        assertEquals("", out[2])
+        // a file from something else, with no such columns, passes through untouched
+        assertEquals(listOf("a,b", "1,2"), CsvLog.withoutPosition(sequenceOf("a,b", "1,2")).toList())
+    }
 }

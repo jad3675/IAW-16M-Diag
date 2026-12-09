@@ -21,6 +21,28 @@ object CsvLog {
     const val HEADER = "time_s,rpm,tps_raw,tps_deg,inj_ms,advance_deg,water_c,air_c,baro_mmhg,battery_v," +
         "fgstat_hex,rpm_cell,tps_cell,gps_kmh,rpm_per_kmh,gps_lat,gps_lon,gps_acc_m,accel_x,accel_y,accel_z"
 
+    /** Columns that say where the bike was. Road speed is not among them. */
+    private val POSITION_COLUMNS = setOf("gps_lat", "gps_lon")
+
+    /**
+     * The same log with the position columns emptied, for sharing a ride without saying where it
+     * was. The columns stay, so everything that reads the file still finds the others in place.
+     */
+    fun withoutPosition(lines: Sequence<String>): Sequence<String> = sequence {
+        var blank: Set<Int>? = null
+        for (line in lines) {
+            val cut = blank
+            if (cut == null) {
+                blank = line.split(',').withIndex().filter { it.value.trim() in POSITION_COLUMNS }.map { it.index }.toSet()
+                yield(line)
+            } else if (cut.isEmpty() || line.isEmpty()) {
+                yield(line)
+            } else {
+                yield(line.split(',').mapIndexed { i, v -> if (i in cut) "" else v }.joinToString(","))
+            }
+        }
+    }
+
     private fun f(v: Double?, digits: Int): String = if (v == null) "" else String.format(Locale.US, "%.${digits}f", v)
 
     fun row(timeS: Double, d: LiveData, p: PhoneData): String {

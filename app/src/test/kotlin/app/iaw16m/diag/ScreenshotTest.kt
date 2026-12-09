@@ -66,7 +66,7 @@ class ScreenshotTest {
         assumeTrue("SCREENSHOT_DIR not set", dir != null)
         dir!!.mkdirs()
         val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
-        compose.activity.setContent { App(vm, onShareLog = {}, onRecord = { vm.startRecording() }, onShareFile = {}, onLoadChip = {}) }
+        compose.activity.setContent { App(vm, onShareLog = {}, onRecord = { vm.startRecording() }, onShareFile = { _, _ -> }, onLoadChip = {}) }
         shot("connect")
 
         val sim = SimEcu(lineEcho = true, testTimeScale = 0.3)

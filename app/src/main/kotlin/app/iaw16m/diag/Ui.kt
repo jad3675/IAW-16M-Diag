@@ -97,7 +97,7 @@ private val colors = darkColorScheme(
 )
 
 @Composable
-fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShareFile: (LogFile) -> Unit, onLoadChip: () -> Unit) {
+fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShareFile: (LogFile, Boolean) -> Unit, onLoadChip: () -> Unit) {
     val ui by vm.ui.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     MaterialTheme(colorScheme = colors) {
@@ -259,8 +259,10 @@ private fun Hint(text: String) {
 // --------------------------------------------------------------------- record
 
 @Composable
-private fun RecordScreen(ui: Ui, vm: DiagViewModel, onRecord: () -> Unit, onShareFile: (LogFile) -> Unit, onLoadChip: () -> Unit) {
+private fun RecordScreen(ui: Ui, vm: DiagViewModel, onRecord: () -> Unit, onShareFile: (LogFile, Boolean) -> Unit, onLoadChip: () -> Unit) {
     var deleting by remember { mutableStateOf<LogFile?>(null) }
+    // A log on its way out of the app, and whether it is being saved (true) or shared (false).
+    var leaving by remember { mutableStateOf<Pair<LogFile, Boolean>?>(null) }
     val on = ui.conn == Conn.CONNECTED
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
@@ -311,9 +313,9 @@ private fun RecordScreen(ui: Ui, vm: DiagViewModel, onRecord: () -> Unit, onShar
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        TextButton(onClick = { onShareFile(f) }, enabled = !busy) { Text("Share") }
+                        TextButton(onClick = { leaving = f to false }, enabled = !busy) { Text("Share") }
                         if (android.os.Build.VERSION.SDK_INT >= 29)
-                            TextButton(onClick = { vm.saveToDownloads(f) }, enabled = !busy) { Text("Save") }
+                            TextButton(onClick = { leaving = f to true }, enabled = !busy) { Text("Save") }
                         TextButton(onClick = { deleting = f }, enabled = !busy) { Text("Delete") }
                     }
                 }
@@ -323,6 +325,22 @@ private fun RecordScreen(ui: Ui, vm: DiagViewModel, onRecord: () -> Unit, onShar
             "One row per ECU sample: engine speed, throttle and injector time are fresh in every row, advance in every other, " +
                 "temperatures and battery about once a second. GPS speed and the phone's accelerometer are added while recording.",
             color = Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
+    leaving?.let { (f, saving) ->
+        fun go(withPosition: Boolean) {
+            leaving = null
+            if (saving) vm.saveToDownloads(f, withPosition) else onShareFile(f, withPosition)
+        }
+        AlertDialog(
+            onDismissRequest = { leaving = null },
+            title = { Text(if (saving) "Save with position?" else "Share with position?") },
+            text = {
+                Text("A log records where the bike was, to the metre. That includes where the ride started. " +
+                    "Without position the road map is lost. Road speed and everything from the ECU are kept.")
+            },
+            confirmButton = { TextButton(onClick = { go(false) }) { Text("Without position") } },
+            dismissButton = { TextButton(onClick = { go(true) }) { Text("With position") } },
         )
     }
     deleting?.let { f ->
@@ -382,6 +400,21 @@ private fun HeatMap(ui: Ui, onReset: () -> Unit, onLoadChip: () -> Unit, onRemov
                 listOf("Time only", "Fuel map", "Spark map").forEachIndexed { i, label ->
                     FilterChip(selected = overlay == i, onClick = { overlay = i }, enabled = available[i],
                         label = { Text(label, fontSize = 12.sp) })
+                }
+            }
+            // The app ships no chip data, so these two views have nothing to show until the rider's own image is in.
+            if (!tables.hasFuel || !tables.hasIgnition) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        when {
+                            ui.chip == null -> "Fuel map and Spark map show the numbers from your chip. They are off because no chip image is loaded."
+                            !tables.hasFuel && !tables.hasIgnition -> "${ui.chip} gave the breakpoints, but its fuel and spark tables are not where this app looks."
+                            !tables.hasFuel -> "${ui.chip}: the fuel table is not where this app looks."
+                            else -> "${ui.chip}: the spark table is not where this app looks."
+                        },
+                        color = Dim, fontSize = 11.sp, modifier = Modifier.weight(1f),
+                    )
+                    if (ui.chip == null) TextButton(onClick = onLoadChip) { Text("Load image") }
                 }
             }
             Row(Modifier.fillMaxWidth()) {
