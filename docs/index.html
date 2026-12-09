@@ -37,8 +37,9 @@
     </p>
     <p>
       A chip image (a 32K or 64K <code>.bin</code> read from the ECU's EPROM) opens the same way.
-      Its fuel and spark tables are drawn on their own, or set against a log. Open a second one
-      to see what changed between two chips. They are not uploaded either.
+      Its fuel and spark tables are drawn on their own, or set against a log, and can be edited
+      and downloaded again. Open a second one to see what changed between two chips. They are not
+      uploaded either.
     </p>
     <p id="error" class="error" role="alert" hidden></p>
   </section>
@@ -109,6 +110,15 @@
             <button type="button" id="chipSwap" class="quiet" hidden>Swap the chips</button>
             <button type="button" id="chipBDrop" class="quiet" hidden>Close the second chip</button>
             <span class="hint" id="gridHint"></span>
+          </div>
+          <div id="editBar" class="editbar" hidden>
+            <p id="editCount"></p>
+            <div class="editbuttons">
+              <span id="editSteps"></span>
+              <button type="button" id="editRestore" class="quiet">Back to as opened</button>
+              <button type="button" id="editUndo" class="quiet">Undo</button>
+              <button type="button" id="editSave" class="quiet">Download edited image</button>
+            </div>
           </div>
           <p class="hint" id="chipLine" hidden></p>
           <p class="hint" id="gridNote" hidden></p>

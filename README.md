@@ -136,6 +136,15 @@ privately, and then:
 - says whether the image's checksum agrees with its contents, and refuses blank or text-damaged
   dumps with the reason.
 
+It also edits. In the Chip view, drag across cells of the fuel, spark or vertical offset table and
+nudge them by a percent, half a degree or a step. "Your changes" shows the edited image against
+the one you opened, undo steps back, and the download is a complete image ready for a programmer
+or a ROM emulator. If the image you opened had a checksum that agreed with its contents, the
+download's is fixed to agree too; if it never did, it is left alone.
+
+An edited image changes the fuel and spark an engine gets. The page can tell you what you changed
+and where you ride; it cannot tell you whether the result is safe for the engine. Keep the original.
+
 This project ships no chip images and no table values. Bring your own.
 
 To run it locally: `python3 -m http.server --directory docs`. Its arithmetic is checked by

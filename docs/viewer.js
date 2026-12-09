@@ -29,8 +29,14 @@
     { key: 'tps_deg', label: 'Throttle', unit: '°', digits: 0 },
   ];
   // What the grid can show, by where the numbers come from: the ride, the chip, or one against the other.
-  const RIDE = 0, CHIP = 1, AGAINST = 2, PAIR = 3;
-  const SOURCES = ['Ride', 'Chip', 'Ride against chip', 'Chip against chip'];
+  const RIDE = 0, CHIP = 1, AGAINST = 2, PAIR = 3, EDITS = 4;
+  const SOURCES = ['Ride', 'Chip', 'Ride against chip', 'Chip against chip', 'Your changes'];
+  // which stored table each chip view edits, and the nudges on offer
+  const EDITABLE = {
+    fuelMs: { table: 'fuel', steps: [{ label: '−5%', percent: -5 }, { label: '−1%', percent: -1 }, { label: '+1%', percent: 1 }, { label: '+5%', percent: 5 }] },
+    spark: { table: 'spark', steps: [{ label: '−1°', counts: -2 }, { label: '−0.5°', counts: -1 }, { label: '+0.5°', counts: 1 }, { label: '+1°', counts: 2 }] },
+    vertMs: { table: 'vert', steps: [{ label: '−1 step', counts: -1 }, { label: '+1 step', counts: 1 }] },
+  };
   const BANDS = [{ key: 'all', label: 'All' }, { key: 'cold', label: 'Cold' }, { key: 'warm', label: 'Warm' }];
   const GRID_MODES = [
     [
@@ -51,6 +57,11 @@
       { key: 'fuelPct', label: 'Fuel', unit: '%', digits: 1, diverging: true, note: 'second chip over or under the first' },
       { key: 'sparkDiff', label: 'Spark', unit: '°', digits: 1, diverging: true, note: 'second chip minus the first' },
       { key: 'vertDiff', label: 'Vertical offset', unit: 'ms', digits: 2, diverging: true, note: 'second chip minus the first' },
+    ],
+    [
+      { key: 'fuelPct', label: 'Fuel', unit: '%', digits: 1, diverging: true, note: 'edited over or under the image as opened' },
+      { key: 'sparkDiff', label: 'Spark', unit: '°', digits: 1, diverging: true, note: 'edited minus the image as opened' },
+      { key: 'vertDiff', label: 'Vertical offset', unit: 'ms', digits: 2, diverging: true, note: 'edited minus the image as opened' },
     ],
   ];
 
@@ -75,6 +86,8 @@
     grid: '916', source: RIDE, gridMode: 0, gridView: 0, mapChannel: 0,
     chip: null, chipGrid: null, cmp: null, cmpAny: null, band: 0,
     chipB: null, pair: null, sel: null,
+    // editing the first chip: the image as opened, what has been overwritten since, the cells picked on the grid
+    orig: null, undo: [], edits: null, picked: new Set(), dirty: false,
   };
   let css = {};
   let map = null, mapLayers = null, mapMarker = null;
@@ -180,6 +193,7 @@
     // whether there is anything to compare at all, whichever temperature band is showing
     state.cmpAny = state.cmp && state.band ? Chip.compare(state.log, state.chip, 'all') : state.cmp;
     state.pair = state.chip && state.chipB ? Chip.diff(state.chip, state.chipB) : null;
+    state.edits = state.chip && state.orig ? Chip.diff(state.orig, state.chip) : null;
     fillCellTable();
   }
 
@@ -199,7 +213,7 @@
     }
     // the first image opened is the one everything is measured from; the next is set against it
     const second = !!state.chip;
-    if (second) state.chipB = chip; else setFirstChip(chip);
+    if (second) state.chipB = chip; else { forgetEdits(); setFirstChip(chip); }
     $('error').hidden = true; $('chipError').hidden = true;
     $('empty').hidden = true; $('loaded').hidden = false;
     recomputeCells();
@@ -220,6 +234,8 @@
     reader.readAsArrayBuffer(file);
   }
 
+  function forgetEdits() { state.orig = null; state.undo = []; state.edits = null; state.picked = new Set(); state.dirty = false; }
+
   function setFirstChip(chip) {
     state.chip = chip;
     state.chipGrid = { rpm: chip.rpm, deg: chip.deg, lookup: chip.lookup };
@@ -232,6 +248,7 @@
   }
 
   function closeChip() {
+    forgetEdits();
     if (state.chipB) { setFirstChip(state.chipB); state.chipB = null; afterChipChange(); return; }
     state.chip = null; state.chipGrid = null; state.cmp = null; state.cmpAny = null; state.pair = null;
     state.grid = '916'; state.source = RIDE; state.gridMode = 0;
@@ -243,6 +260,7 @@
 
   function swapChips() {
     const first = state.chip;
+    forgetEdits();
     setFirstChip(state.chipB); state.chipB = first;
     afterChipChange();
   }
@@ -257,15 +275,17 @@
 
   const anyValue = (set, key) => !!set && set[key].some((v) => v === v);
   const modesOnOffer = (src) => GRID_MODES[src].filter((m) =>
-    src === CHIP ? !!state.chip[m.key] : src === AGAINST ? anyValue(state.cmpAny, m.key) : src === PAIR ? anyValue(state.pair, m.key) : true);
+    src === CHIP ? !!state.chip[m.key] : src === AGAINST ? anyValue(state.cmpAny, m.key) : src === PAIR ? anyValue(state.pair, m.key)
+      : src === EDITS ? !!state.edits && state.edits[{ fuelPct: 'fuelChanged', sparkDiff: 'sparkChanged', vertDiff: 'vertChanged' }[m.key]] > 0 : true);
   const valuesFor = (key) =>
-    (state.source === CHIP ? state.chip : state.source === AGAINST ? state.cmp : state.source === PAIR ? state.pair : state.cells)[key];
+    (state.source === CHIP ? state.chip : state.source === AGAINST ? state.cmp : state.source === PAIR ? state.pair : state.source === EDITS ? state.edits : state.cells)[key];
   function sourcesOnOffer() {
     const out = [];
     if (state.log) out.push(RIDE);
     if (state.chip && modesOnOffer(CHIP).length) out.push(CHIP);
     if (state.log && state.chip && modesOnOffer(AGAINST).length) out.push(AGAINST);
     if (state.chip && state.chipB && modesOnOffer(PAIR).length) out.push(PAIR);
+    if (state.chip && state.orig && modesOnOffer(EDITS).length) out.push(EDITS);
     return out;
   }
 
@@ -305,7 +325,7 @@
         return c.name + ': ' + c.size / 1024 + 'K image, ' +
           (found.length ? found.join(' and ') + ' table' + (found.length > 1 ? 's' : '') + ' read' : 'breakpoints read, but no table passed the sanity check') +
           (c.shift ? ', layout shifted ' + (c.shift > 0 ? '+' : '') + c.shift + ' bytes from the 996 firmware' : '') +
-          '. Its checksum ' + (c.checksumOk ? 'agrees with its contents.' : 'does not agree with its contents, which is usual for an edited chip and a warning sign for a stock one.');
+          '. Its checksum ' + (c === state.chip && state.orig ? 'as opened ' : '') + ((c === state.chip && state.orig ? state.orig : c).checksumOk ? 'agrees with its contents.' : 'does not agree with its contents, which is usual for an edited chip and a warning sign for a stock one.');
       };
       line.textContent = state.chipB
         ? 'First chip, which the grid and the ride are measured against. ' + about(state.chip) + ' Second chip. ' + about(state.chipB)
@@ -658,13 +678,14 @@
     if (!state.cells || !(state.log || state.chip)) return;
     const solid = state.gridView === 1;
     $('grid').hidden = solid; $('surface').hidden = !solid;
-    $('gridHint').textContent = GRID_VIEWS[state.gridView].hint.replace('Only cells this ride visited are drawn. ', state.source === CHIP || state.source === PAIR ? '' : 'Only cells this ride visited are drawn. ')
+    $('gridHint').textContent = GRID_VIEWS[state.gridView].hint.replace('Only cells this ride visited are drawn. ', state.source === CHIP || state.source === PAIR || state.source === EDITS ? '' : 'Only cells this ride visited are drawn. ')
       .replace(/ The (ringed cell|red needle) is where the cursor is\./, state.log ? '$&' : '');
     writeGridNote();
+    refreshEditBar();
     const sc = solid ? drawSurface() : drawFlat();
     $('gridLegend').innerHTML = '<span>' + num(sc.lo, sc.mode.digits) + '</span><span class="bar" style="background:linear-gradient(90deg,' +
       sc.ramp.join(',') + ')"></span><span>' + num(sc.hi, sc.mode.digits) + ' ' + sc.mode.unit + '</span><span>(' + sc.mode.note +
-      ((state.source === CHIP || state.source === PAIR) && state.log ? '; dots mark the cells this ride used' : '') + ')</span>';
+      ((state.source === CHIP || state.source === PAIR || state.source === EDITS) && state.log ? '; dots mark the cells this ride used' : '') + ')</span>';
   }
 
   function drawFlat() {
@@ -685,7 +706,8 @@
     for (let t = 0; t < 16; t++) g.fillText(degLabel(grid.deg[t]), GP.left - 6, GP.top + (15 - t) * ch + ch / 2);
     g.textAlign = 'center';
     for (let rp = 0; rp < 16; rp += 2) g.fillText((grid.rpm[rp] / 1000).toFixed(grid.rpm[rp] % 1000 ? 1 : 0), GP.left + rp * cw + cw / 2, h - GP.bottom + 12);
-    if (state.source === CHIP || state.source === PAIR) usedDots(g, (k) => ({ x: GP.left + (k % 16) * cw + cw / 2, y: GP.top + (15 - (k >> 4)) * ch + ch / 2 }));
+    drawPicked(g, cw, ch);
+    if (state.source === CHIP || state.source === PAIR || state.source === EDITS) usedDots(g, (k) => ({ x: GP.left + (k % 16) * cw + cw / 2, y: GP.top + (15 - (k >> 4)) * ch + ch / 2 }));
     // where the cursor is: a yellow ring with a dark edge, readable on any cell colour
     const cell = state.cells.cellOf[state.cursor];
     if (cell >= 0) {
@@ -723,6 +745,12 @@
       lines.push((state.pair ? 'first chip: ' : 'table: ') + [chip.fuel ? 'fuel ' + chip.fuel[k] + (chip.fuelMs ? ' (' + num(chip.fuelMs[k], 2) + ' ms)' : '') : null,
         chip.spark ? 'spark ' + num(chip.spark[k], 1) + '°' : null, chip.vertMs ? 'vertical ' + signed(chip.vertMs[k], 2) + ' ms' : null].filter(Boolean).join(', '));
     }
+    if (chip && state.orig && state.edits) {
+      const e = state.edits, bits = [e.fuelB && Math.abs(e.fuelDelta[k]) >= 0.5 ? 'fuel was ' + state.orig.raw.fuel[k] : null,
+        e.sparkB && Math.abs(e.sparkDiff[k]) >= 0.25 ? 'spark was ' + num(state.orig.spark[k], 1) + '°' : null,
+        Math.abs(e.vertDiff[k]) >= 0.005 ? 'vertical was ' + signed(state.orig.vertMs[k], 2) + ' ms' : null].filter(Boolean);
+      if (bits.length) lines.push('as opened: ' + bits.join(', '));
+    }
     if (chip && state.pair) {
       const p = state.pair, b = state.chipB;
       lines.push('second chip: ' + [p.fuelB ? 'fuel ' + num(p.fuelB[k], p.sameAxes ? 0 : 1) : null, p.sparkB ? 'spark ' + num(p.sparkB[k], 1) + '°' : null].filter(Boolean).join(', '));
@@ -752,11 +780,101 @@
       (b ? 'Where the second chip differs, both are shown, first → second.' : '');
   }
 
+  // ------------------------------------------------------------------ editing the chip's tables
+
+  const editing = () => {
+    if (state.source !== CHIP || !state.chip) return null;
+    const mode = modesOnOffer(CHIP)[state.gridMode], e = mode && EDITABLE[mode.key];
+    return e && state.chip.addr[e.table] !== null ? e : null;
+  };
+
+  function drawPicked(g, cw, ch) {
+    if (!editing() || !state.picked.size) return;
+    g.lineWidth = 2; g.strokeStyle = css.ink;
+    state.picked.forEach((k) => g.strokeRect(GP.left + (k % 16) * cw + 2, GP.top + (15 - (k >> 4)) * ch + 2, cw - 4, ch - 4));
+  }
+
+  function applyEdit(change) {
+    const e = editing();
+    if (!e || !state.picked.size) return;
+    const cells = [...state.picked];
+    const r = Chip.edit(state.chip, e.table, cells, change);
+    if (!r.undo.length) return;
+    if (!state.orig) state.orig = state.chip;
+    state.undo.push(r.undo);
+    afterEdit(r.chip);
+  }
+
+  function afterEdit(chip) {
+    const source = state.source, mode = state.gridMode;
+    setFirstChip(chip);
+    if (!state.undo.length) state.orig = null;
+    recomputeCells();
+    state.dirty = !!state.edits && state.edits.fuelChanged + state.edits.sparkChanged + state.edits.vertChanged > 0;
+    refreshGridControls();
+    if (sourcesOnOffer().includes(source)) { state.source = source; state.gridMode = mode; refreshGridControls(); }
+    drawGrid();
+  }
+
+  function undoEdit() {
+    const last = state.undo.pop();
+    if (last) afterEdit(Chip.revert(state.chip, last));
+  }
+
+  /** Puts the picked cells back to what the image held when it was opened. */
+  function restorePicked() {
+    const e = editing();
+    if (!e || !state.orig || !state.picked.size) return;
+    const cells = [...state.picked];
+    applyEdit({ to: cells.map((k) => state.orig.raw[e.table][k]) });
+  }
+
+  function saveEdited() {
+    if (!state.chip) return;
+    const first = state.orig || state.chip;
+    const bytes = Chip.exportImage(state.chip, first.checksumOk);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    a.download = state.chip.name.replace(/\.[^.]*$/, '') + '-edited.bin';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    state.dirty = false;
+    refreshEditBar();
+  }
+
+  function refreshEditBar() {
+    const bar = $('editBar'), e = editing();
+    $('grid').classList.toggle('editable', !!e && state.gridView === 0);
+    bar.hidden = !e;
+    if (!e) return;
+    const n = state.picked.size, changed = state.edits ? state.edits.fuelChanged + state.edits.sparkChanged + state.edits.vertChanged : 0;
+    const step = e.table === 'vert' ? ' One step is ' + (state.chip.scale * 0.002).toFixed(3) + ' ms.' : '';
+    $('editCount').textContent = (state.gridView === 1 ? 'Switch to Flat to pick cells. '
+      : n ? n + (n === 1 ? ' cell' : ' cells') + ' picked.' + step + ' ' : 'Drag across cells on the grid to pick them, then nudge them here.' + step + ' ') +
+      (changed ? changed + (changed === 1 ? ' cell' : ' cells') + ' changed so far' + (state.dirty ? ', not downloaded yet.' : ', downloaded.') : '') +
+      (changed ? ' The download ' + ((state.orig || state.chip).checksumOk ? 'has its checksum fixed.' : 'leaves the checksum alone, because this image\'s never agreed.') : '');
+    // only rebuild the buttons when something about them changes; this runs on every redraw
+    const sig = [e.table, n > 0, state.gridView, !!state.orig, state.undo.length > 0, changed > 0].join();
+    $('editRestore').disabled = !n || !state.orig;
+    $('editUndo').disabled = !state.undo.length;
+    $('editSave').disabled = !changed;
+    const box = $('editSteps');
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    box.innerHTML = '';
+    e.steps.forEach((s) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'quiet'; b.textContent = s.label; b.disabled = !n || state.gridView === 1;
+      b.addEventListener('click', () => applyEdit(s.percent ? { percent: s.percent } : { counts: s.counts }));
+      box.appendChild(b);
+    });
+  }
+
   /** Under the grid: how the comparison was made, and the cells standing furthest from the table. */
   function writeGridNote() {
     const note = $('gridNote');
     const mode = modesOnOffer(state.source)[state.gridMode];
-    note.hidden = !mode || (state.source !== AGAINST && state.source !== PAIR && mode.key !== 'vertMs');
+    note.hidden = !mode || (state.source !== AGAINST && state.source !== PAIR && state.source !== EDITS && mode.key !== 'vertMs');
     if (note.hidden) return;
     const a = valuesFor(mode.key), grid = activeGrid();
     if (state.source === CHIP) {
@@ -768,6 +886,11 @@
     }
     const top = Array.from({ length: 256 }, (_, k) => k).filter((k) => a[k] === a[k] && a[k] !== 0).sort((x, y) => Math.abs(a[y]) - Math.abs(a[x])).slice(0, 3)
       .map((k) => signed(a[k], mode.digits) + (mode.unit === 'ms' ? ' ms' : mode.unit) + ' at ' + grid.rpm[k % 16] + ' rpm, ' + degLabel(grid.deg[k >> 4]) + '°');
+    if (state.source === EDITS) {
+      const p = state.edits, n = mode.key === 'fuelPct' ? p.fuelChanged : mode.key === 'sparkDiff' ? p.sparkChanged : p.vertChanged;
+      note.textContent = 'What you have changed in ' + state.chip.name + ' since opening it: ' + n + ' of 256 cells. Orange is more than it was, blue is less. Biggest: ' + top.join('; ') + '.';
+      return;
+    }
     if (state.source === PAIR) {
       const p = state.pair, n = mode.key === 'fuelPct' ? p.fuelChanged : mode.key === 'sparkDiff' ? p.sparkChanged : p.vertChanged;
       note.textContent = state.chipB.name + ' against ' + state.chip.name + ': ' +
@@ -905,7 +1028,7 @@
       }
     });
 
-    if (state.source === CHIP || state.source === PAIR) usedDots(g, (k) => pt[k]);
+    if (state.source === CHIP || state.source === PAIR || state.source === EDITS) usedDots(g, (k) => pt[k]);
 
     // where the cursor is: a needle from the floor up to the surface
     const cell = state.cells.cellOf[state.cursor];
@@ -957,6 +1080,29 @@
       placeTip(cv, e.offsetX, e.offsetY, cellTip(t * 16 + rp));
     });
     cv.addEventListener('pointerleave', () => { tip.hidden = true; });
+    // picking cells to edit: click one, or drag out a block
+    const cellAt = (e) => {
+      const { cw, ch } = gridGeometry(cv.clientWidth, cv.clientHeight);
+      const rp = Math.max(0, Math.min(15, Math.floor((e.offsetX - GP.left) / cw))), t = Math.max(0, Math.min(15, 15 - Math.floor((e.offsetY - GP.top) / ch)));
+      return { rp, t };
+    };
+    let from = null;
+    const pick = (a, b) => {
+      const set = new Set();
+      for (let t = Math.min(a.t, b.t); t <= Math.max(a.t, b.t); t++) for (let rp = Math.min(a.rp, b.rp); rp <= Math.max(a.rp, b.rp); rp++) set.add(t * 16 + rp);
+      state.picked = set; drawGrid();
+    };
+    cv.addEventListener('pointerdown', (e) => {
+      if (!editing() || e.button !== 0) return;
+      cv.setPointerCapture(e.pointerId);
+      const c = cellAt(e);
+      // a click on the only picked cell lets go of it
+      if (state.picked.size === 1 && state.picked.has(c.t * 16 + c.rp)) { state.picked = new Set(); from = null; drawGrid(); return; }
+      from = c; pick(c, c);
+    });
+    cv.addEventListener('pointermove', (e) => { if (from) pick(from, cellAt(e)); });
+    cv.addEventListener('pointerup', () => { from = null; });
+    cv.addEventListener('pointercancel', () => { from = null; });
   }
 
   function fillCellTable() {
@@ -1011,6 +1157,21 @@
     chips($('unitChips'), UNITS, () => (U.imperial ? 1 : 0), (i) => setUnits(i === 1));
     $('chipBtn').addEventListener('click', () => $('chipInput').click());
     $('chipInput').addEventListener('change', (e) => { if (e.target.files[0]) openChipFile(e.target.files[0]); e.target.value = ''; });
+    $('editUndo').addEventListener('click', undoEdit);
+    $('editRestore').addEventListener('click', restorePicked);
+    $('editSave').addEventListener('click', saveEdited);
+    window.addEventListener('keydown', (e) => {
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+      const ed = editing();
+      if (!ed) return;
+      if (e.key === 'Escape' && state.picked.size) { state.picked = new Set(); drawGrid(); }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undoEdit(); }
+      else if (state.picked.size && (e.key === '+' || e.key === '=' || e.key === '-')) {
+        const up = e.key !== '-', small = ed.steps[up ? ed.steps.length / 2 : ed.steps.length / 2 - 1];
+        applyEdit(small.percent ? { percent: small.percent } : { counts: small.counts });
+      }
+    });
+    window.addEventListener('beforeunload', (e) => { if (state.dirty) { e.preventDefault(); e.returnValue = ''; } });
     $('chipDrop').addEventListener('click', closeChip);
     $('chipBDrop').addEventListener('click', closeSecondChip);
     $('chipSwap').addEventListener('click', swapChips);
@@ -1031,6 +1192,6 @@
   }
 
   // exposed so the page can be driven from a test
-  window.M16Viewer = { state, open, openChip, setCursor };
+  window.M16Viewer = { state, open, openChip, setCursor, applyEdit, undoEdit };
   init();
 })();

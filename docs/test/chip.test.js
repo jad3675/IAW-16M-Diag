@@ -169,4 +169,43 @@ const dm = C.diff(chip, C.parse(moved, 'moved.bin'));
 assert(!dm.sameAxes);
 assert(Math.abs(dm.sparkDiff[3 * 16 + 5] + 0.5) < 1e-9, 'half a cell along a table rising one degree a cell: ' + dm.sparkDiff[3 * 16 + 5]);
 
+// Editing
+{
+  const c = C.parse(summed, 'sum.bin');
+  assert(c.checksumOk);
+  const top = 15 * 16 + 15, low = 0;                              // top rpm wide open, and lowest rpm closed
+  assert.strictEqual(C.cellOffset(c, 'fuel', top), 0xF15E);
+  assert.strictEqual(C.cellOffset(c, 'fuel', low), 0xF15E + 255);
+  let r = C.edit(c, 'fuel', [top, low], { percent: 5 });
+  assert.strictEqual(r.chip.raw.fuel[top], 210); assert.strictEqual(r.chip.raw.fuel[low], 37);     // 200 -> 210, 35 -> 36.75 -> 37
+  assert.strictEqual(c.raw.fuel[top], 200, 'the chip that was edited is untouched');
+  assert.strictEqual(r.undo.length, 2);
+  assert.strictEqual(C.edit(c, 'fuel', [low], { percent: 1 }).chip.raw.fuel[low], 36, 'a small percentage still moves one count');
+  assert.strictEqual(C.edit(c, 'fuel', [low], { percent: -1 }).chip.raw.fuel[low], 34);
+  assert.strictEqual(C.revert(r.chip, r.undo).raw.fuel[top], 200);
+  const s2 = C.edit(c, 'spark', [3 * 16 + 15], { counts: 2 });
+  assert.strictEqual(s2.chip.spark[3 * 16 + 15], 41);                                              // one degree more
+  assert.strictEqual(C.edit(c, 'spark', [3 * 16 + 15], { counts: 500 }).chip.raw.spark[3 * 16 + 15], 130, 'held at the limit');
+  const v2 = C.edit(c, 'vert', [5], { counts: -3 });
+  assert(Math.abs(v2.chip.vertMs[5] + 3 * 32 * 0.002) < 1e-9);
+  assert.strictEqual(C.edit(c, 'fuel', [top], { to: [123] }).chip.raw.fuel[top], 123);
+  assert.strictEqual(C.edit(c, 'fuel', [top], { counts: 0 }).undo.length, 0);
+  // the image written out agrees with its checksum again, and differs only in the cells and the spare word
+  const out = C.exportImage(r.chip, true);
+  assert(C.parse(out, 'out.bin').checksumOk);
+  const changed = [];
+  for (let i = 0; i < out.length; i++) if (out[i] !== summed[i]) changed.push(i);
+  assert.deepStrictEqual(changed, [0xF15E, 0xF15E + 255, 0xFFB0, 0xFFB1].filter((a) => out[a] !== summed[a]));
+  assert(changed.includes(0xF15E) && changed.includes(0xF15E + 255));
+  // an image whose checksum never agreed is written out as edited, nothing else touched
+  const loose = C.parse(fakeImage(0x10000, 0), 'loose.bin');
+  const le = C.edit(loose, 'fuel', [top], { counts: 1 });
+  const lo2 = C.exportImage(le.chip, false);
+  assert.strictEqual(lo2[0xFFB0], 0xFF); assert.strictEqual(lo2[0xF15E], 201);
+  // 32K images edit at the right place too
+  const half = C.parse(fakeImage(0x8000, -2), 'half.bin');
+  assert.strictEqual(C.cellOffset(half, 'fuel', top), 0xF15E - 2 - 0x8000);
+  assert.strictEqual(C.edit(half, 'fuel', [top], { counts: 1 }).chip.raw.fuel[top], 201);
+}
+
 console.log('chip.js: all checks pass');

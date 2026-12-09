@@ -103,8 +103,8 @@
       return m;
     };
     const fuel = table(FUEL_MAP + shift);
-    let sparkRaw = table(SPARK_MAP + shift);
-    if (!(sparkRaw && looksLikeSpark(sparkRaw))) sparkRaw = table(SPARK_MAP_748R + shift);
+    let sparkAt = SPARK_MAP + shift, sparkRaw = table(sparkAt);
+    if (!(sparkRaw && looksLikeSpark(sparkRaw))) { sparkAt = SPARK_MAP_748R + shift; sparkRaw = table(sparkAt); }
     const fuelOk = !!fuel && looksLikeFuel(fuel);
     const at = FUEL_MAP + shift;
     const scale = fuelOk ? u8(at + SCALE_AFTER_FUEL) : 0;
@@ -128,8 +128,12 @@
     const words = tpsStored.slice().reverse();
     let sum = 0;
     for (let a = Math.max(base, SUM_FROM); a < 0x10000; a += 2) sum = (sum + word(a)) & 0xFFFF;
+    const sparkOk = !!sparkRaw && looksLikeSpark(sparkRaw);
     return {
-      name, size: bytes.length, shift,
+      name, size: bytes.length, shift, bytes,
+      // where each editable table starts in the chip's address space, and its values as stored
+      addr: { fuel: fuelOk ? at : null, spark: sparkOk ? sparkAt : null, vert: vert ? at + VERT_AFTER_FUEL : null },
+      raw: { fuel: fuelOk ? fuel : null, spark: sparkOk ? sparkRaw : null, vert },
       rpm: rpmStored.slice().reverse().map((w) => Math.floor(w / 4)),
       words,
       deg: words.map((w) => w / WORDS_PER_DEGREE),
@@ -307,7 +311,65 @@
     return { fuelPct, fuelDelta, sparkDiff, vertDiff, fuelB, sparkB, sameAxes, fuelChanged, sparkChanged, vertChanged };
   }
 
-  const api = { problem, parse, position, bilinear, compare, diff, defaultLookup, WORDS_PER_DEGREE };
+  // ------------------------------------------------------------------ editing
+
+  /** Offset into the image of cell k (throttleCell * 16 + rpmCell) of a table. Tables are stored highest first both ways. */
+  function cellOffset(chip, table, k) {
+    return chip.addr[table] - (0x10000 - chip.size) + (N - 1 - (k % N)) * N + (N - 1 - Math.floor(k / N));
+  }
+
+  const LIMIT = { fuel: [0, 255], vert: [0, 255], spark: [0, 130] };     // spark is stored in half degrees; 65 is the most the reader accepts
+
+  /**
+   * A new chip with the given cells of one table changed. `change` is what to do to each cell:
+   * { percent } scales (and always moves at least one count), { counts } adds stored counts,
+   * { to: values } writes stored values back (used for undo and for going back to an original).
+   * Returns the chip and what was overwritten, so it can be undone.
+   */
+  function edit(chip, table, cells, change) {
+    const bytes = chip.bytes.slice(), undo = [];
+    const [lo, hi] = LIMIT[table];
+    cells.forEach((k, i) => {
+      const off = cellOffset(chip, table, k), was = bytes[off];
+      let now = was;
+      if (change.to) now = change.to[i];
+      else if (change.counts) now = was + change.counts;
+      else if (change.percent) {
+        now = Math.round(was * (1 + change.percent / 100));
+        if (now === was) now = was + Math.sign(change.percent);
+      }
+      now = Math.max(lo, Math.min(hi, Math.round(now)));
+      if (now !== was) { bytes[off] = now; undo.push({ off, was }); }
+    });
+    return { chip: undo.length ? parse(bytes, chip.name) : chip, undo };
+  }
+
+  /** Puts overwritten bytes back. */
+  function revert(chip, undo) {
+    const bytes = chip.bytes.slice();
+    undo.forEach((u) => { bytes[u.off] = u.was; });
+    return parse(bytes, chip.name);
+  }
+
+  /**
+   * The image to write to a chip. If the image the edits started from had a checksum that agreed
+   * with its contents, the spare word after the checksum is adjusted so it agrees again. If it
+   * did not agree to begin with (some chips switch the firmware's test off), it is left alone.
+   */
+  function exportImage(chip, fixChecksum) {
+    const out = chip.bytes.slice();
+    if (!fixChecksum) return out;
+    const base = 0x10000 - out.length, word = (a) => (out[a - base] << 8) | out[a - base + 1];
+    const SPARE = SUM_WORD + 2;
+    out[SPARE - base] = 0; out[SPARE - base + 1] = 0;
+    let sum = 0;
+    for (let a = Math.max(base, SUM_FROM); a < 0x10000; a += 2) sum = (sum + word(a)) & 0xFFFF;
+    const fix = (word(SUM_WORD) - sum) & 0xFFFF;
+    out[SPARE - base] = fix >> 8; out[SPARE - base + 1] = fix & 0xFF;
+    return out;
+  }
+
+  const api = { problem, parse, edit, revert, exportImage, cellOffset, position, bilinear, compare, diff, defaultLookup, WORDS_PER_DEGREE };
   root.M16Chip = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

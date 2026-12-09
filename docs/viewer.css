@@ -163,6 +163,14 @@ body.dragging .empty, body.dragging .columns { outline: 3px solid var(--needle);
 .chips[hidden] { display: none; }
 button.quiet { padding: 4px 9px; font-size: 13px; border-width: 1px; border-color: var(--rule); }
 #chipLine, #gridNote { margin: 4px 0 8px; }
+.editbar { border-top: 1px solid var(--rule); margin-top: 10px; padding-top: 10px; }
+.editbar[hidden] { display: none; }
+.editbar p { margin: 0 0 8px; color: var(--ink-2); font-size: 14px; }
+.editbuttons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+#editSteps { display: inline-flex; gap: 6px; margin-right: 10px; }
+#editSave { margin-left: auto; border-color: var(--ink); color: var(--ink); font-weight: 600; }
+.editbar button:disabled { opacity: 0.4; cursor: default; }
+#grid.editable { cursor: cell; }
 details[hidden] { display: none; }
 #tempHint { margin: 8px 0; }
 .cells td:first-child, .cells th:first-child { text-align: left; }
