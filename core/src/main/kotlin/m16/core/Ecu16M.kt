@@ -376,7 +376,7 @@ class Ecu16M(
         progress("Entering test mode")
         val a = sendForReply(0xAA, 600)
         log("Test mode request: reply ${a?.hex2() ?: "none"}")
-        if (a == null) throw EcuException("No answer to the test mode request")
+        if (a == null) throw EcuException("No answer to the test mode request. The ECU ignores it while the engine is turning: stop the engine and try again.")
         if (a != 0xAA) throw EcuException("ECU did not accept test mode (it answered ${a.hex2()}h). It refuses while the engine is turning.")
 
         val c = sendForReply(test.code, 600)

@@ -85,7 +85,8 @@ object Faults {
         Def(2, "Lambda sensor (not fitted on Ducati)", "", ""),
         Def(3, "Water temperature sensor", "signal low (shorted to ground)", "signal high (open circuit or shorted to supply)"),
         Def(4, "Air temperature sensor", "signal low (shorted to ground)", "signal high (open circuit or shorted to supply)"),
-        Def(5, "Battery voltage", "above upper limit", "below lower limit"),
+        // The firmware sets this bit below 6.1 V and above 15.5 V alike and never records which.
+        Def(5, "Battery voltage", "outside 6.1 to 15.5 V (usually a dip while cranking)", "outside 6.1 to 15.5 V (usually a dip while cranking)"),
     )
     private val outputs = listOf(
         Def(0, "Injector", "short circuit", "open circuit"),

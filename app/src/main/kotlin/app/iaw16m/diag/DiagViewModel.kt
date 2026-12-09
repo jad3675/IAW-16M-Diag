@@ -563,6 +563,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 injMeans = it.injMeans, advMeans = it.advMeans, surface = it.surface,
                 compareFirst = it.compareFirst, compare = it.compare, throttle = it.throttle, idleModel = it.idleModel)
         }
+        log("16M Diag ${BuildInfo.VERSION}")
         log("Adapter: ${transport.description}")
         worker = thread(name = "ecu-session") {
             var endStatus = "Disconnected"
@@ -694,5 +695,5 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.8.1"
+    const val VERSION = "0.8.2"
 }

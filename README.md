@@ -32,10 +32,20 @@ firmware disassembly, and the whole app runs against a simulated ECU in the test
 through an FT232R KKL cable. It connected, showed live data, and recorded a log at idle whose
 injector times agree with the chip's fuel map and warm-up table.
 
-That is all that has been proven. Still untried on a bike: the actuator tests, clearing faults,
-recording a ride, and the changes made in 0.8.0 in response to that session (faster polling, the
-stricter connection check). Treat it as a beta, and send the Log tab's output if it fails to
-connect: the raw handshake is recorded there for exactly that reason.
+Since then, on the same bike: reading and clearing stored faults, the fuel pump and tachometer
+tests, the injector tests (clicks heard), connecting to an engine that is already running, and the
+key-on wake-up path. Its battery reading agreed with a meter at the ECU's supply to a tenth of a
+volt, which found a voltage drop in the bike's wiring.
+
+Still untried on a bike: the coil tests (they run, nobody has watched a spark), recording a ride,
+and the request timing change in 0.8.1. Treat it as a beta, and send the Log tab's output if it
+fails to connect: the raw handshake is recorded there for exactly that reason.
+
+Things the first sessions taught:
+
+- The ECU ignores test mode, and so fault clearing, while the engine is turning.
+- Cranking on a weak battery can reset the ECU and drop the connection. Connect again once it runs.
+- The battery fault means the ECU saw under 6.1 V or over 15.5 V. It does not record which.
 
 Known unknowns:
 
