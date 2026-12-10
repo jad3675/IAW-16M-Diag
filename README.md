@@ -20,10 +20,6 @@ No laptop, no Windows, no dongle licence.
 <img src="docs/screenshots/tests.png" width="230" alt="Actuator tests">
 </p>
 
-These are the app's real screens, drawn by the test suite with a simulated ECU supplying the
-numbers. They are not photos of a phone on a bike, and the data in them is made up. To regenerate
-them: `SCREENSHOT_DIR=docs/screenshots ./gradlew :app:testDebugUnitTest --tests '*ScreenshotTest*'`.
-
 ## Status
 
 A beta. If it fails to connect, send the Log tab's output: the raw handshake is recorded there for
