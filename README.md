@@ -26,27 +26,16 @@ them: `SCREENSHOT_DIR=docs/screenshots ./gradlew :app:testDebugUnitTest --tests 
 
 ## Status
 
-**Proven on one motorcycle, in a garage.** The protocol was worked out from documentation and a
-firmware disassembly, and the whole app runs against a simulated ECU in the test suite. On
-9 December 2026 it held its first session with a real ECU: a Ducati 916 with an aftermarket chip,
-through an FT232R KKL cable. It connected, showed live data, and recorded a log at idle whose
-injector times agree with the chip's fuel map and warm-up table.
+A beta. If it fails to connect, send the Log tab's output: the raw handshake is recorded there for
+exactly that reason.
 
-Since then, on the same bike: reading and clearing stored faults, the fuel pump and tachometer
-tests, the injector tests (clicks heard), connecting to an engine that is already running, and the
-key-on wake-up path. Its battery reading agreed with a meter at the ECU's supply to a tenth of a
-volt, which found a voltage drop in the bike's wiring.
+Known issues:
 
-Still untried on a bike: the coil tests (they run, nobody has watched a spark), recording a ride,
-and the request timing change in 0.8.1. Treat it as a beta, and send the Log tab's output if it
-fails to connect: the raw handshake is recorded there for exactly that reason.
-
-Things the first sessions taught:
-
-- The ECU ignores test mode, and so fault clearing, while the engine is turning.
-- Cranking on a weak battery can reset the ECU and drop the connection. The app now tries to
-  reconnect by itself for 90 seconds, and a recording in progress carries on.
-- The battery fault means the ECU saw under 6.1 V or over 15.5 V. It does not record which.
+- The ECU ignores test mode, and so fault clearing, while the engine is turning. Stop the engine
+  first.
+- Cranking on a weak battery can reset the ECU and drop the connection. The app tries to reconnect
+  by itself for 90 seconds, and a recording in progress carries on with a gap.
+- The battery fault means the ECU saw under 6.1 V or over 15.5 V. The ECU does not record which.
 
 Known unknowns:
 
@@ -56,6 +45,7 @@ Known unknowns:
 - Whether aftermarket chips that altered the firmware still answer diagnostics. One that changed
   only the tables does.
 - The barometer's scaling. The one bike tried reads about 60 mmHg lower than the weather says.
+- The coil tests. They run, but nobody has watched a spark.
 - Screen-off recording on Android 14 and later, which is strict about background services.
 
 ## What it does
