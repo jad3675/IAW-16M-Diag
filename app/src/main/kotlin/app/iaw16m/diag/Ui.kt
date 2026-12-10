@@ -238,7 +238,7 @@ private fun LiveScreen(ui: Ui, onHold: () -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tile("Barometer", d.baroMmHg.toString(), "mmHg", Modifier.weight(1f),
                 sub = ui.phoneBaro?.let { m16.core.BaroCheck.brief(d.baroMmHg, it) } ?: "${d.baroMbar} mbar")
-            Tile("TPS trim", (d.tpsTrimRaw - 128).toString(), "", Modifier.weight(1f), sub = "raw ${d.tpsTrimRaw.hex2()}h")
+            Tile("Throttle offset", (d.tpsTrimRaw - 128).toString(), "", Modifier.weight(1f), sub = "raw ${d.tpsTrimRaw.hex2()}h, not the mixture screw")
         }
         Text(
             "ECU polled %.1f times/s   status byte %sh   crank sensor %s".format(ui.pollHz, d.fgstat.hex2(), if (d.crankSensorOk) "ok" else "not seen"),
@@ -598,6 +598,22 @@ private fun TestScreen(ui: Ui, vm: DiagViewModel) {
                         onClick = { vm.showThrottle(true) }, enabled = on,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2C3136), contentColor = Color.White),
                     ) { Text("Open") }
+                }
+            }
+        }
+        ui.screw?.let { sc ->
+            item {
+                val rpm = ui.live?.rpm ?: 0
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.Bottom) {
+                            Text("Mixture screw", fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Text((sc.position - 128).let { if (it > 0) "+$it" else it.toString() }, fontSize = 28.sp, fontWeight = FontWeight.Medium,
+                                color = if (sc.inUse && sc.allowedByChip) Color.Unspecified else Dim)
+                        }
+                        Text("Position from the middle, on a scale of 128 either way. Minus is richer.", color = Dim, fontSize = 12.sp)
+                        Text(sc.describe(rpm), fontSize = 14.sp, color = if (sc.inUse && sc.allowedByChip) Color.Unspecified else Amber)
+                    }
                 }
             }
         }

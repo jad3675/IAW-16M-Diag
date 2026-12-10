@@ -27,6 +27,11 @@ class SimEcu(
     /** With the engine running, wander around the map as if the bike were being ridden. */
     @Volatile var riding = false
     /** Both temperature sensors read FFh, as they do when disconnected. */
+    /** A chip carrying the screw readout patch, and the screw as that chip reports it. */
+    @Volatile var screwPatch = false
+    @Volatile var screw = 0x80
+    @Volatile var screwAtKeyOn = 0x80
+    @Volatile var screwInUse = false
     @Volatile var sensorsUnplugged = false
     private var ecuBaud = 1200
     private var connectIdx = 0
@@ -118,6 +123,18 @@ class SimEcu(
             Var.SAVED_OUTPUT_ERR -> savedOutputErr
             Var.SAVED_SENSOR_SIGN -> savedSensorSign
             in Var.PART_NO_FIRST..Var.PART_NO_LAST -> partNo.padEnd(11)[code - Var.PART_NO_FIRST].code
+            // the nine spare requests: one and the same byte from a stock chip, the screw from a patched one
+            in Var.SCREW..Var.SCREW_OFF -> if (!screwPatch) 0x00 else when (code) {
+                Var.SCREW -> screw
+                Var.SCREW_KNEE_HI -> 0x20
+                Var.SCREW_AT_KEY_ON -> screwAtKeyOn
+                Var.SCREW_IN_USE -> if (screwInUse || kotlin.math.abs(screw - screwAtKeyOn) > MixtureScrew.ARM_COUNTS) { screwInUse = true; 0xFF } else 0
+                Var.PATCH_MARK_1 -> 0x16
+                Var.PATCH_MARK_2 -> 0x4D
+                Var.PATCH_VERSION -> 0x01
+                Var.SCREW_GAIN -> 0x80
+                else -> 0x00
+            }
             else -> 0
         } and 0xFF
     }

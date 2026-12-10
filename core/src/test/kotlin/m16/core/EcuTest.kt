@@ -570,9 +570,46 @@ class EcuTest {
         // the phone's pressure is the last column of a row, and empty when the phone has no sensor
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6"))
-        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(","))
+        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
-        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg"))
+        assertTrue(CsvLog.HEADER.contains(",phone_baro_mmhg"))
+    }
+
+    @Test fun mixtureScrewIsReadOnlyFromAPatchedChip() {
+        val stock = SimEcu(lineEcho = true); stock.powerOn()
+        val a = Ecu16M(stock) {}
+        a.connect(5_000, {})
+        assertEquals(false, a.detectScrewReadout())
+        assertEquals(null, a.readScrew())
+
+        val sim = SimEcu(lineEcho = true); sim.screwPatch = true; sim.screw = 0x60; sim.screwAtKeyOn = 0x60; sim.powerOn()
+        val lines = mutableListOf<String>()
+        val e = Ecu16M(sim) { lines += it }
+        e.connect(5_000, {})
+        assertTrue(e.detectScrewReadout())
+        assertTrue(lines.any { it.contains("Chip reports the mixture screw") && it.contains("ignored by the ECU") }, lines.joinToString())
+        val untouched = e.readScrew()!!
+        assertEquals(false, untouched.inUse)
+        assertEquals(0.0, untouched.trimMs(1100))
+        assertTrue(untouched.describe().startsWith("Ignored by the ECU"), untouched.describe())
+        sim.screw = 0x4F                               // turned 17 counts: the ECU takes it into use
+        val used = e.readScrew()!!
+        assertTrue(used.inUse)
+        assertEquals(1831, used.kneeRpm)
+        // the ECU's own arithmetic, checked against its code in an emulator: 4 us a count, rounded to even counts
+        assertEquals(0.128, MixtureScrew(0x60, 0, true, 0x80, true, 0x20).trimMs(1100), 1e-9)
+        assertEquals(0.512, MixtureScrew(0x00, 0, true, 0x80, true, 0x20).trimMs(), 1e-9)
+        assertEquals(-0.504, MixtureScrew(0xFF, 0, true, 0x80, true, 0x20).trimMs(), 1e-9)
+        assertEquals(0.0, MixtureScrew(0x80, 0, true, 0x80, true, 0x20).trimMs(), 1e-9)
+        assertEquals(0.064, MixtureScrew(0x60, 0, true, 0x80, true, 0x20).trimMs(3662), 1e-3)   // twice the knee: half
+        assertEquals(0.0, MixtureScrew(0x60, 0, true, 0x80, false, 0x20).trimMs(), 1e-9)       // chip has it switched off
+        assertTrue(MixtureScrew(0x60, 0, true, 0x80, true, 0x20).describe().contains("adds 0.128 ms"))
+        // the position is the last column of a log row, empty from a stock chip
+        val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
+            tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
+        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F), PhoneData()).endsWith(",,79"))
+        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw"))
+        assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
     }
 }

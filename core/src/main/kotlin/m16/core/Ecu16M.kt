@@ -339,6 +339,49 @@ class Ecu16M(
         return Faults.report(raw)
     }
 
+    /** True once [detectScrewReadout] has found a chip that reports the mixture screw. */
+    var screwReadout = false
+        private set
+    private var screwAtKeyOn = 0
+    private var screwGain = 0x80
+    private var screwAllowed = true
+    private var screwKneeHi = 0
+
+    /**
+     * Looks for the screw readout patch. In a stock chip requests 26h and 27h return the same
+     * byte, so the two-byte mark cannot turn up by accident. Call once after connecting, and
+     * again after a reconnect: the key-on position is new after every power cycle.
+     */
+    fun detectScrewReadout(): Boolean {
+        screwReadout = false
+        val m1 = readVar(Var.PATCH_MARK_1)
+        val m2 = readVar(Var.PATCH_MARK_2)
+        if (m1 != 0x16 || m2 != 0x4D) {
+            log("Stock diagnostic table: this chip does not report the mixture screw")
+            return false
+        }
+        val version = readVar(Var.PATCH_VERSION)
+        screwAtKeyOn = readVar(Var.SCREW_AT_KEY_ON)
+        screwGain = readVar(Var.SCREW_GAIN)
+        screwAllowed = readVar(Var.SCREW_OFF) == 0
+        screwKneeHi = readVar(Var.SCREW_KNEE_HI)
+        screwReadout = true
+        val now = readScrew()
+        log("Chip reports the mixture screw (readout version $version): position ${now?.position?.hex2()}h, " +
+            "${screwAtKeyOn.hex2()}h at key-on, ${if (now?.inUse == true) "in use" else "ignored by the ECU"}, " +
+            "gain ${screwGain.hex2()}h, knee ${now?.kneeRpm} rpm" + if (screwAllowed) "" else ", switched off in this chip")
+        return true
+    }
+
+    /** The screw as it stands now, or null when the chip cannot report it. Two requests. */
+    fun readScrew(): MixtureScrew? {
+        if (!screwReadout) return null
+        return MixtureScrew(
+            position = readVar(Var.SCREW), atKeyOn = screwAtKeyOn, inUse = readVar(Var.SCREW_IN_USE) != 0,
+            gain = screwGain, allowedByChip = screwAllowed, kneeHi = screwKneeHi,
+        )
+    }
+
     fun readPartNumber(): String {
         val sb = StringBuilder()
         for (c in Var.PART_NO_FIRST..Var.PART_NO_LAST) {

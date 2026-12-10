@@ -34,6 +34,7 @@ import m16.core.Ecu16M
 import m16.core.EcuException
 import m16.core.FaultReport
 import m16.core.LiveData
+import m16.core.MixtureScrew
 import m16.core.Track
 import m16.core.TrackPoint
 import m16.core.TestOutcome
@@ -80,6 +81,8 @@ data class Ui(
     val gps: String? = null,
     /** The phone's own barometer in mmHg, null when it has none or has not reported yet. */
     val phoneBaro: Double? = null,
+    /** The mixture screw, only when the chip in the ECU carries the screw readout patch. */
+    val screw: MixtureScrew? = null,
     val hasPhoneBaro: Boolean = false,
     val notice: String? = null,
     val heat: FloatArray? = null,
@@ -593,7 +596,10 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(partNo = pn) }
                 }
                 runCatching { ecu.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
-                _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected") }
+                runCatching { ecu.detectScrewReadout() }
+                var screw: MixtureScrew? = null
+                var screwReadAt = 0L
+                _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected", screw = null) }
 
                 var fails = 0
                 var firstLogged = false
@@ -612,14 +618,21 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                         is Cmd.Run -> {
                             doTest(ecu, cmd.test)
                             poller.reset()      // the ECU has just reset, so start from a full sweep
+                            runCatching { ecu.detectScrewReadout() }   // and has noted afresh where the screw sits
                             lastSample = 0L
                         }
                         null -> {}
                     }
                     try {
                         val t0 = System.nanoTime()
-                        val d = poller.next()
+                        val polled = poller.next()
                         val sampled = System.nanoTime()
+                        // the screw only moves when someone turns it: once a second is plenty
+                        if (ecu.screwReadout && sampled - screwReadAt >= 1_000_000_000L) {
+                            screw = ecu.readScrew()
+                            screwReadAt = System.nanoTime()
+                        }
+                        val d = if (ecu.screwReadout) polled.copy(screw = screw?.position) else polled
                         val dt = (sampled - t0) / 1e9
                         val cell = if (d.engineTurning) {
                             val rc = MapGrid.rpmCell(d.rpm)
@@ -651,7 +664,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                             val heat = usage.snapshot()
                             _ui.update {
                                 val base = it.copy(pollHz = rate, rec = recNow, gps = gps, heat = heat, cell = cell,
-                                    phoneBaro = sensors.pressureMmHg(),
+                                    phoneBaro = sensors.pressureMmHg(), screw = screw,
                                     injMeans = injMeans.snapshot(), advMeans = advMeans.snapshot(),
                                     sweep = sweep?.result() ?: it.sweep)
                                 if (it.hold) base else base.copy(live = shown)
@@ -672,6 +685,8 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                                 throw EcuException(if (stop) "Disconnected" else "Lost contact with the ECU and could not reconnect")
                             }
                             log("Reconnected")
+                            runCatching { ecu.detectScrewReadout() }
+                            screwReadAt = 0L
                             runCatching { ecu.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
                             _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected", echo = ecu.echo) }
                             poller.reset()
@@ -737,6 +752,6 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.8.6"
+    const val VERSION = "0.8.7"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
 }

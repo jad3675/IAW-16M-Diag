@@ -25,6 +25,17 @@ object Var {
     const val SAVED_FUNCTION_ERR = 0x16
     const val PART_NO_FIRST = 0x17    // 11 ASCII bytes, 17h..21h
     const val PART_NO_LAST = 0x21
+    // 22h to 2Ah are spare in a stock chip: all nine return one and the same byte. A chip carrying
+    // the screw readout patch points them at the mixture screw's values and a two-byte mark.
+    const val SCREW = 0x22            // screw position as the fuel sum uses it, 80h = middle
+    const val SCREW_KNEE_HI = 0x23    // high byte of the period word below which the screw fades
+    const val SCREW_AT_KEY_ON = 0x24  // where the screw sat at key-on
+    const val SCREW_IN_USE = 0x25     // 00 = the ECU is ignoring the screw
+    const val PATCH_MARK_1 = 0x26     // 16h
+    const val PATCH_MARK_2 = 0x27     // 4Dh
+    const val PATCH_VERSION = 0x28
+    const val SCREW_GAIN = 0x29       // 80h in every chip seen
+    const val SCREW_OFF = 0x2A        // non-zero = this chip ignores the screw altogether
     const val CUR_SENSOR_SIGN = 0x2B
     const val CUR_OUTPUT_SIGN = 0x2C
     const val CUR_FUNCTION_FLAGS = 0x2D
@@ -48,6 +59,8 @@ data class LiveData(
     val batteryV: Double,
     val tpsTrimRaw: Int,
     val fgstat: Int,
+    /** Mixture screw position, only from a chip with the screw readout patch. */
+    val screw: Int? = null,
 ) {
     val tpsVoltsApprox: Double get() = tpsRaw * ADC_VOLTS_PER_COUNT
     val baroMbar: Int get() = Math.round(baroMmHg * 1.33322).toInt()
@@ -156,3 +169,56 @@ enum class ActuatorTest(val code: Int, val title: String, val what: String, val 
 }
 
 enum class TestOutcome { PASSED, FAILED, CANCELLED }
+
+/**
+ * The mixture (CO) screw as a chip with the screw readout patch reports it. A stock chip reads the
+ * screw but no diagnostic request returns it, so this exists only for patched chips.
+ *
+ * What the ECU does with it, from its own code: nothing at all until it is "in use". That flag
+ * comes from the ECU's EEPROM and is off from new; with it off the ECU watches for the screw to be
+ * turned more than [ARM_COUNTS] from where it sat at key-on, and takes it into use when it is. Once
+ * in use, below 80h adds injector time and above removes it, the same amount at every load, fading
+ * above the knee in proportion to knee/rpm.
+ */
+data class MixtureScrew(
+    val position: Int,
+    val atKeyOn: Int,
+    val inUse: Boolean,
+    val gain: Int,
+    val allowedByChip: Boolean,
+    val kneeHi: Int,
+) {
+    val kneeRpm: Int get() = if (kneeHi == 0) 0 else 15_000_000 / (kneeHi shl 8)
+    val movedSinceKeyOn: Int get() = kotlin.math.abs(position - atKeyOn)
+
+    /** Injector time the screw would add (+) or remove (-) at [rpm] if in use, in milliseconds. */
+    fun trimMsIfInUse(rpm: Int = 0): Double {
+        val d = 0x80 - position
+        val m = (((kotlin.math.abs(d) * gain) shr 8) * 2).coerceAtMost(0xFF)   // the ECU's own rounding: mul, high byte, doubled
+        var us = m * 4.0                                                        // doubled again into 2 us fuel counts
+        if (kneeRpm in 1 until rpm) us *= kneeRpm.toDouble() / rpm
+        return (if (d >= 0) us else -us) / 1000.0
+    }
+
+    /** What the screw is doing to the mixture right now. */
+    fun trimMs(rpm: Int = 0): Double = if (allowedByChip && inUse) trimMsIfInUse(rpm) else 0.0
+
+    fun describe(rpm: Int = 0): String {
+        if (!allowedByChip) return "This chip has the screw switched off. Turning it does nothing."
+        val ms = trimMsIfInUse(rpm)
+        val at = if (kneeRpm in 1 until rpm) " at this engine speed" else ""
+        val effect = when {
+            ms > 0 -> "adds %.3f ms of injector time$at (richer)".format(ms)
+            ms < 0 -> "removes %.3f ms of injector time$at (leaner)".format(-ms)
+            else -> "is at the middle and changes nothing"
+        }
+        return if (inUse) "In use. At this position it $effect." + (if (kneeRpm > 0) " Full effect up to $kneeRpm rpm, fading above." else "")
+        else "Ignored by the ECU. It takes the screw into use once it has been turned more than $ARM_COUNTS from where it sat " +
+            "at key-on; it is $movedSinceKeyOn away now. In use, this position would " +
+            (if (ms == 0.0) "change nothing." else effect.replace("adds", "add").replace("removes", "remove") + ".")
+    }
+
+    companion object {
+        const val ARM_COUNTS = 16
+    }
+}

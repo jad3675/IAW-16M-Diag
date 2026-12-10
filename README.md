@@ -40,6 +40,8 @@ Known unknowns:
 - Whether every KKL cable works without the L-line connected.
 - Whether aftermarket chips that altered the firmware still answer diagnostics. One that changed
   only the tables does.
+- Whether the ECU remembers that the mixture screw is in use across a key-off. Its code keeps the
+  flag in EEPROM, but when it writes it has not been pinned down.
 - The barometer's scaling. The one bike tried reads about 55 mmHg below the true local pressure
   (not the weather report, which is corrected to sea level). The app now shows the phone's own
   barometer beside the ECU's to settle whether that is the scaling or the sensor.
@@ -56,18 +58,32 @@ Known unknowns:
 | **Tests** | Fuel pump, both injectors, both coils, tachometer. Throttle setup lives here too. |
 | **Log** | Adapter, ECU part number, wake-up code, and the raw protocol trace. Shareable. |
 
+### The mixture screw
+
+A stock chip reads the mixture (CO) screw but gives no way to read it back: none of its 48
+diagnostic requests returns it. The "throttle offset" on the Live tab is a different thing, a
+correction to the throttle reading kept in the ECU's memory.
+
+Nine of those 48 requests are spare in the 916 chips looked at so far, and a chip of your own can
+point them at the screw. When the app finds a chip that does, the Tests tab gains a Mixture screw
+card: position, whether the ECU is taking any notice of it, and what it adds to or removes from
+injector time. The ECU ignores the screw until it has been turned by a sixteenth of its travel
+since key-on, which is why a small tweak can appear to do nothing.
+
 ### Logging
 
 One CSV row per ECU sample, about 15 a second. Columns:
 
     time_s, rpm, tps_raw, tps_deg, inj_ms, advance_deg, water_c, air_c, baro_mmhg, battery_v,
     fgstat_hex, rpm_cell, tps_cell, gps_kmh, rpm_per_kmh, gps_lat, gps_lon, gps_acc_m,
-    accel_x, accel_y, accel_z, phone_baro_mmhg
+    accel_x, accel_y, accel_z, phone_baro_mmhg, mix_screw
 
 - Engine speed, throttle and injector time are fresh in every row, spark advance in every other row,
   and the slow values (temperatures, barometer, battery) about once a second.
 - `rpm_cell` and `tps_cell` place the sample on the 16 x 16 fuel map.
 - `rpm_per_kmh` is constant in any one gear, so it tells you the gear without a gear sensor.
+- `mix_screw` is the mixture screw's position, 128 being the middle. It is empty unless the chip in
+  the ECU has been changed to report it: see below.
 - `phone_baro_mmhg` is the phone's own barometer: true local pressure. Not every phone has one, and
   the column is empty on those that do not. The log viewer turns it into height above the start
   and road gradient. A phone out in the airflow reads high at speed, so compare it with the ECU's
