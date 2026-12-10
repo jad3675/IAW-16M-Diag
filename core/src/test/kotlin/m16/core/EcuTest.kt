@@ -537,4 +537,25 @@ class EcuTest {
         // a file from something else, with no such columns, passes through untouched
         assertEquals(listOf("a,b", "1,2"), CsvLog.withoutPosition(sequenceOf("a,b", "1,2")).toList())
     }
+
+    @Test fun screenOffTallyTellsAStallFromAHealthyRecording() {
+        val s = 1_000_000_000L
+        val good = ScreenOffTally()
+        good.row(0, PhoneData())
+        good.screen(true, 1 * s)
+        for (i in 1..600) good.row(1 * s + i * s / 10, PhoneData(lat = 39.0 + i / 10 * 1e-5, lon = -84.0, accelX = i * 0.01))
+        good.screen(false, 61 * s)
+        val g = good.verdict(70 * s)!!
+        assertTrue(g.startsWith("Recording carried on") && g.contains("600 rows (10.0 a second)") && g.contains("every 1.0 s") && g.contains("accelerometer live"), g)
+
+        val bad = ScreenOffTally()
+        bad.screen(true, 0)
+        for (i in 1..20) bad.row(i * s / 10, PhoneData())
+        val b = bad.verdict(60 * s)!!
+        assertTrue(b.startsWith("Recording stalled") && b.contains("no new GPS positions") && b.contains("accelerometer silent"), b)
+
+        val brief = ScreenOffTally()
+        brief.screen(true, 0); brief.screen(false, 2 * s)
+        assertEquals(null, brief.verdict(10 * s))
+    }
 }

@@ -122,6 +122,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         var rows = 0
         var lastFlush = t0
         var lastRow = t0
+        val screen = m16.core.ScreenOffTally()
     }
 
     // Everything the init block below touches has to be declared above it: Kotlin runs
@@ -145,6 +146,11 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 permissionAction ->
                     if (i.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)) connectUsb()
                     else setStatus("USB permission denied")
+                Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON -> {
+                    val off = i.action == Intent.ACTION_SCREEN_OFF
+                    val recording = synchronized(recLock) { rec?.also { it.screen.screen(off, System.nanoTime()) } != null }
+                    if (recording) log(if (off) "Screen off, recording continues" else "Screen on")
+                }
                 UsbManager.ACTION_USB_DEVICE_DETACHED ->
                     if (_ui.value.conn != Conn.DISCONNECTED && usbSession) {
                         log("USB device detached")
@@ -155,7 +161,11 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
-        val f = IntentFilter(permissionAction).apply { addAction(UsbManager.ACTION_USB_DEVICE_DETACHED) }
+        val f = IntentFilter(permissionAction).apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
         ContextCompat.registerReceiver(app, receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED)
         log("16M Diag ${BuildInfo.VERSION}")
         LogService.onNote = { note -> log(note); _ui.update { it.copy(notice = note) } }
@@ -293,8 +303,10 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         val app = getApplication<Application>()
         runCatching { app.stopService(Intent(app, LogService::class.java)) }
         log("Recording stopped: ${done.file.name}, ${done.rows} rows")
+        val screenOff = done.screen.verdict(System.nanoTime())
+        if (screenOff != null) log(screenOff)
         refreshLogs()
-        _ui.update { it.copy(rec = null, gps = null, notice = "Saved ${done.file.name}, ${done.rows} rows") }
+        _ui.update { it.copy(rec = null, gps = null, notice = "Saved ${done.file.name}, ${done.rows} rows" + (screenOff?.let { s -> ". $s" } ?: "")) }
     }
 
     /** Called from the session thread for every sample. */
@@ -308,6 +320,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                     phone = fake.copy(accelX = phone.accelX, accelY = phone.accelY, accelZ = phone.accelZ)
                 }
                 r.lastRow = now
+                r.screen.row(now, phone)
                 r.out.write(CsvLog.row((now - r.t0) / 1e9, d, phone))
                 r.out.newLine()
                 r.rows++
@@ -716,6 +729,6 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.8.4"
+    const val VERSION = "0.8.5"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
 }

@@ -99,3 +99,55 @@ class LivePoller(private val ecu: Ecu16M) {
         return d
     }
 }
+
+/**
+ * Keeps score of what a recording managed while the phone's screen was off, so that one look at
+ * the log says whether Android let it carry on. Times are System.nanoTime values.
+ */
+class ScreenOffTally {
+    var off = false
+        private set
+    private var offSince = 0L
+    private var offNanos = 0L
+    private var rows = 0
+    private var fixes = 0
+    private var accelChanges = 0
+    private var longestGap = 0L
+    private var lastRow = 0L
+    private var lastPos: Pair<Double?, Double?>? = null
+    private var lastAccel: Double? = null
+
+    fun screen(isOff: Boolean, now: Long) {
+        if (isOff == off) return
+        if (isOff) { offSince = now; lastRow = now } else offNanos += now - offSince
+        off = isOff
+    }
+
+    fun row(now: Long, phone: PhoneData) {
+        if (off) {
+            rows++
+            longestGap = maxOf(longestGap, now - lastRow)
+            lastRow = now
+            val pos = phone.lat to phone.lon
+            if (phone.lat != null && pos != lastPos) fixes++
+            if (phone.accelX != null && phone.accelX != lastAccel) accelChanges++
+        }
+        lastPos = phone.lat to phone.lon
+        lastAccel = phone.accelX
+    }
+
+    /** Null when the screen was not off for long enough to say anything. */
+    fun verdict(now: Long): String? {
+        val nanos = offNanos + if (off) now - offSince else 0L
+        val gap = if (off) maxOf(longestGap, now - lastRow) else longestGap
+        val secs = nanos / 1e9
+        if (secs < 5) return null
+        val rate = rows / secs
+        val stalled = gap > 3_000_000_000L || rate < 2
+        val span = if (secs >= 90) "%d min %02d s".format((secs / 60).toInt(), (secs % 60).toInt()) else "%.0f s".format(secs)
+        return (if (stalled) "Recording stalled while the screen was off" else "Recording carried on with the screen off") +
+            ": $span, $rows rows (%.1f a second), longest gap %.1f s, ".format(rate, gap / 1e9) +
+            (if (fixes == 0) "no new GPS positions" else "a new GPS position every %.1f s".format(secs / fixes)) +
+            (if (accelChanges == 0) ", accelerometer silent" else ", accelerometer live") + "."
+    }
+}
