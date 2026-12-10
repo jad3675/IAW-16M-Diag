@@ -25,7 +25,8 @@ class EcuTest {
         assertEquals(2.3, Scale.injectorMs(1150), 1e-9)
         assertEquals(23, Scale.temp(78))
         assertEquals(12.5, Scale.battery(200), 1e-9)
-        assertEquals(747, Scale.baro(249))
+        assertEquals(760, Scale.baro(234))
+        assertEquals(737, Scale.baro(227))
         assertEquals(73, Scale.cToF(23))
     }
 
@@ -49,7 +50,7 @@ class EcuTest {
         ecu.connect(12_000, { msgs += it })
         assertEquals("55 B0 80 80 80 85", ecu.wakeCode!!.hex())
         assertTrue(msgs.any { it.contains("ignition") })
-        assertEquals(747, ecu.readLive().baroMmHg)
+        assertEquals(760, ecu.readLive().baroMmHg)
     }
 
     @Test fun failsCleanlyWithNothingOnTheLine() {
@@ -65,7 +66,7 @@ class EcuTest {
             again.connect(1_000, { msgs += it })
             assertEquals(echo, again.echo)
             assertFalse(msgs.any { it.contains("handshake", ignoreCase = true) }, "should not need a handshake")
-            assertEquals(249, again.readVar(Var.BARO))
+            assertEquals(234, again.readVar(Var.BARO))
         }
     }
 
@@ -97,7 +98,7 @@ class EcuTest {
             val (_, ecu) = connected(echo)
             assertEquals(TestOutcome.PASSED, ecu.runTest(ActuatorTest.TACH, {}, { false }))
             assertTrue(ecu.stillConnected())
-            assertEquals(249, ecu.readVar(Var.BARO))
+            assertEquals(234, ecu.readVar(Var.BARO))
         }
     }
 
@@ -570,8 +571,8 @@ class EcuTest {
         // the phone's pressure is the last column of a row, and empty when the phone has no sensor
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,"))
-        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,,"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
         assertTrue(CsvLog.HEADER.contains(",phone_baro_mmhg"))
     }
@@ -608,8 +609,8 @@ class EcuTest {
         // the position is the last column of a log row, empty from a stock chip
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F), PhoneData()).endsWith(",,79"))
-        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw"))
+        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227"))
+        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
     }
 }

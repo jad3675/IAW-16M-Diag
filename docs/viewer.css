@@ -116,6 +116,27 @@ body.dragging .empty, body.dragging .columns { outline: 3px solid var(--needle);
 .summary tr[hidden] { display: none; }
 .summary tr + tr { border-top: 1px solid var(--rule); }
 
+/* ---- run this chip ---- */
+
+.run { margin: 0 0 16px; }
+.runform { display: flex; flex-wrap: wrap; gap: 10px 22px; margin: 10px 0 12px; }
+.runform label { display: grid; gap: 3px; font-size: 13px; color: var(--ink-2); }
+.runform span { color: var(--ink); white-space: nowrap; }
+.runform i { font-style: normal; }
+.runform input, .runform select {
+  font: inherit; font-size: 15px; font-weight: 600; color: var(--ink); background: var(--face);
+  border: 1.5px solid var(--rule); border-radius: 3px; padding: 4px 6px;
+}
+.runform input { width: 6.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.runform input:focus-visible, .runform select:focus-visible { outline: 2px solid var(--needle); outline-offset: 1px; border-color: var(--ink); }
+.runtable { max-width: 760px; }
+.runtable th:first-child, .runtable td:first-child { text-align: left; }
+.runtable td { font-variant-numeric: tabular-nums; }
+.runtable tr.lead td, .runtable tr.lead th { font-weight: 600; font-size: 16px; color: var(--ink); }
+.runtable tr.part th { padding-left: 20px; }
+.replay { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; margin: 12px 0 4px; }
+.replay p { margin: 0; flex: 1 1 320px; }
+
 /* ---- layout ---- */
 
 .columns { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(360px, 1fr); gap: 16px; align-items: start; }
@@ -177,7 +198,7 @@ details[hidden] { display: none; }
 #tempHint { margin: 8px 0; }
 .cells td:first-child, .cells th:first-child { text-align: left; }
 /* a chip image with no log: the grid panel on its own */
-#loaded.chiponly .traces, #loaded.chiponly .summary, #loaded.chiponly section[aria-label="Road map"], #loaded.chiponly #cellDetails { display: none; }
+#loaded.chiponly #replayBar, #loaded.chiponly .traces, #loaded.chiponly .summary, #loaded.chiponly section[aria-label="Road map"], #loaded.chiponly #cellDetails { display: none; }
 #loaded.chiponly .columns { grid-template-columns: minmax(0, 760px); }
 .tip {
   position: absolute; z-index: 5; pointer-events: none;

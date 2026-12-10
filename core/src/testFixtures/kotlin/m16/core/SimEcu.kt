@@ -111,7 +111,7 @@ class SimEcu(
                 ride -> (2 * minOf(36.0, 8 + rpm / 350.0)).toInt()
                 else -> 16 + (1.4 * sin(t * 0.4)).toInt()
             }
-            Var.BARO -> 249
+            Var.BARO -> 234
             Var.AIR_TEMP -> if (sensorsUnplugged) 0xFF else air.toInt() + TEMP_OFFSET_C
             Var.WATER_TEMP -> if (sensorsUnplugged) 0xFF else water.toInt() + TEMP_OFFSET_C
             Var.TPS -> tpsRaw

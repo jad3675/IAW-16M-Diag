@@ -42,9 +42,10 @@ Known unknowns:
   only the tables does.
 - Whether the ECU remembers that the mixture screw is in use across a key-off. Its code keeps the
   flag in EEPROM, but when it writes it has not been pinned down.
-- The barometer's scaling. The one bike tried reads about 55 mmHg below the true local pressure
-  (not the weather report, which is corrected to sea level). The app now shows the phone's own
-  barometer beside the ECU's to settle whether that is the scaling or the sensor.
+- The barometer's scale. Up to 0.8 the app took 3 mmHg a count and read about 55 mmHg low. It now
+  takes the ECU's own stand-in for a failed sensor, 234 counts, as one standard atmosphere, which
+  puts the one bike tried where its altitude says it should be. The phone's own barometer, shown
+  beside it, is the check; nobody has reported one yet.
 - The coil tests. They run, but nobody has watched a spark.
 - Screen-off recording on Android 14 and later, which is strict about background services.
 
@@ -76,12 +77,14 @@ One CSV row per ECU sample, about 15 a second. Columns:
 
     time_s, rpm, tps_raw, tps_deg, inj_ms, advance_deg, water_c, air_c, baro_mmhg, battery_v,
     fgstat_hex, rpm_cell, tps_cell, gps_kmh, rpm_per_kmh, gps_lat, gps_lon, gps_acc_m,
-    accel_x, accel_y, accel_z, phone_baro_mmhg, mix_screw
+    accel_x, accel_y, accel_z, phone_baro_mmhg, mix_screw, baro_raw
 
 - Engine speed, throttle and injector time are fresh in every row, spark advance in every other row,
   and the slow values (temperatures, barometer, battery) about once a second.
 - `rpm_cell` and `tps_cell` place the sample on the 16 x 16 fuel map.
 - `rpm_per_kmh` is constant in any one gear, so it tells you the gear without a gear sensor.
+- `baro_raw` is the pressure reading as the ECU sent it, so a log stays usable if the scale is
+  ever corrected again.
 - `mix_screw` is the mixture screw's position, 128 being the middle. It is empty unless the chip in
   the ECU has been changed to report it: see below.
 - `phone_baro_mmhg` is the phone's own barometer: true local pressure. Not every phone has one, and
@@ -139,6 +142,28 @@ where on the fuel map grid the engine spent its time, with one cursor tying the 
 Drag across a stretch of the traces to zoom into it. Road speed and temperatures switch
 between km/h and °C or mph and °F; the log itself is always metric. The grid
 also turns into a 3D surface of time, injector time or spark advance per cell.
+
+Open a chip image and the page will also **run it**. It carries a small 68HC11 emulator and
+enough of the ECU's surroundings to boot the chip's own program in your browser, feed it sensor
+readings, and read off what it works out:
+
+- **At one operating point.** Set engine speed, throttle, temperatures, air pressure and battery,
+  and get injector time and spark advance as that chip computes them, with each correction shown.
+- **Two chips side by side** at the same point, with the difference.
+- **A recorded ride.** With a log open as well, the ride is run through the chip and its answer
+  is drawn over what the ECU reported. Where the two part company, the chip in the ECU is not
+  the one you opened, or a sensor is telling the ECU something the log does not show.
+
+What it is and is not:
+
+- It runs code from the file you open. The page itself holds no ECU code.
+- It knows the two program builds found in 916 chips, which some 748 chips share. Anything else
+  (996, 748R, P8) is refused until it has been mapped, not guessed at.
+- Timing is not modelled. There is no crank signal and no injection scheduling, so the figures
+  are what the ECU would report over the diagnostic plug, not what reaches the injector.
+- It has been checked against one bike, at idle and in a short part-throttle hold, where it
+  agreed with the ECU's own figures to about one and a half percent. Not on the road, not at
+  full load. Treat it as a way to understand a chip, not as a dyno.
 
 It is a static page in `docs/`. The log is read by your own browser and is not uploaded anywhere;
 the map tiles from OpenStreetMap are the only thing it fetches.

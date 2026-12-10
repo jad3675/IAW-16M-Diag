@@ -10,7 +10,7 @@ object Var {
     const val INJ_MSB = 0x03          // 16-bit: horizontal injector duration, 2 us steps
     const val INJ_LSB = 0x04
     const val ADVANCE = 0x05          // x 0.5 degrees
-    const val BARO = 0x06             // x 3 mmHg
+    const val BARO = 0x06             // 234 counts = 760 mmHg: see Scale.baro
     const val AIR_TEMP = 0x07         // minus 55 = deg C
     const val WATER_TEMP = 0x08       // minus 55 = deg C
     const val TPS = 0x09              // raw 8-bit ADC count of the TPS voltage
@@ -61,6 +61,8 @@ data class LiveData(
     val fgstat: Int,
     /** Mixture screw position, only from a chip with the screw readout patch. */
     val screw: Int? = null,
+    /** The pressure reading as the ECU sent it, before scaling. */
+    val baroRaw: Int? = null,
 ) {
     val tpsVoltsApprox: Double get() = tpsRaw * ADC_VOLTS_PER_COUNT
     val baroMbar: Int get() = Math.round(baroMmHg * 1.33322).toInt()
@@ -73,7 +75,12 @@ object Scale {
     fun rpm(word: Int): Int = if (word == 0 || word >= 0xFFFF) 0 else (15_000_000.0 / word).toInt()
     fun injectorMs(word: Int): Double = word * 2 / 1000.0
     fun advance(raw: Int): Double = raw / 2.0
-    fun baro(raw: Int): Int = raw * 3
+    /**
+     * The ECU's own stand-in for a failed pressure sensor is 234 counts, and its fuel trim for air
+     * pressure is neutral there, so 234 is taken to be one standard atmosphere. (Up to 0.8 this
+     * was 3 mmHg a count, which read about 55 mmHg low.)
+     */
+    fun baro(raw: Int): Int = Math.round(raw * 760.0 / 234.0).toInt()
     fun temp(raw: Int): Int = raw - TEMP_OFFSET_C
     fun battery(raw: Int): Double = raw * 0.0625
     fun cToF(c: Int): Int = Math.round(c * 9.0 / 5.0 + 32).toInt()

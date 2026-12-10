@@ -323,7 +323,7 @@ class Ecu16M(
         rpm = Scale.rpm(readWordStable(Var.REV_MSB, Var.REV_LSB)),
         injectorMs = Scale.injectorMs(readWordStable(Var.INJ_MSB, Var.INJ_LSB)),
         advanceDeg = Scale.advance(readVar(Var.ADVANCE)),
-        baroMmHg = Scale.baro(readVar(Var.BARO)),
+        baroMmHg = Scale.baro(readVar(Var.BARO).also { baroCounts = it }), baroRaw = baroCounts,
         airTempC = Scale.temp(readVar(Var.AIR_TEMP)),
         waterTempC = Scale.temp(readVar(Var.WATER_TEMP)),
         tpsRaw = readVar(Var.TPS),
@@ -338,6 +338,8 @@ class Ecu16M(
         log("Fault bytes: " + raw.entries.joinToString(" ") { "${it.key.hex2()}=${it.value.hex2()}" })
         return Faults.report(raw)
     }
+
+    private var baroCounts = 0
 
     /** True once [detectScrewReadout] has found a chip that reports the mixture screw. */
     var screwReadout = false

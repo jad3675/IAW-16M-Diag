@@ -21,7 +21,7 @@ data class PhoneData(
  */
 object CsvLog {
     const val HEADER = "time_s,rpm,tps_raw,tps_deg,inj_ms,advance_deg,water_c,air_c,baro_mmhg,battery_v," +
-        "fgstat_hex,rpm_cell,tps_cell,gps_kmh,rpm_per_kmh,gps_lat,gps_lon,gps_acc_m,accel_x,accel_y,accel_z,phone_baro_mmhg,mix_screw"
+        "fgstat_hex,rpm_cell,tps_cell,gps_kmh,rpm_per_kmh,gps_lat,gps_lon,gps_acc_m,accel_x,accel_y,accel_z,phone_baro_mmhg,mix_screw,baro_raw"
 
     /** Columns that say where the bike was. Road speed is not among them. */
     private val POSITION_COLUMNS = setOf("gps_lat", "gps_lon")
@@ -57,7 +57,7 @@ object CsvLog {
             MapGrid.rpmCell(d.rpm).toString(), MapGrid.tpsCell(d.tpsRaw).toString(),
             f(p.speedKmh, 1), f(ratio, 1), f(p.lat, 6), f(p.lon, 6), f(p.accuracyM, 1),
             f(p.accelX, 2), f(p.accelY, 2), f(p.accelZ, 2), f(p.pressureMmHg, 1),
-            d.screw?.toString() ?: "",
+            d.screw?.toString() ?: "", d.baroRaw?.toString() ?: "",
         ).joinToString(",")
     }
 }
@@ -94,7 +94,7 @@ class LivePoller(private val ecu: Ecu16M) {
             Var.WATER_TEMP -> d.copy(waterTempC = Scale.temp(v))
             Var.AIR_TEMP -> d.copy(airTempC = Scale.temp(v))
             Var.BATTERY -> d.copy(batteryV = Scale.battery(v))
-            Var.BARO -> d.copy(baroMmHg = Scale.baro(v))
+            Var.BARO -> d.copy(baroMmHg = Scale.baro(v), baroRaw = v)
             Var.TPS_TRIM -> d.copy(tpsTrimRaw = v)
             else -> d.copy(fgstat = v)
         }

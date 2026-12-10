@@ -57,6 +57,50 @@
       </tbody>
     </table>
 
+    <section class="panel run" id="runPanel" aria-label="Run this chip" hidden>
+      <div class="panel-head">
+        <h2>Run this chip</h2>
+        <p class="hint" id="runBuild"></p>
+      </div>
+      <div id="runBody">
+        <p class="hint">
+          This runs the ECU's own program, from the image you opened, in your browser, and reads off what it
+          works out. Tables show what a chip holds; this shows what it does with them.
+        </p>
+        <form id="runForm" class="runform" autocomplete="off">
+          <label>Engine speed <span><input type="number" id="runRpm" min="0" max="13000" step="50" value="4000"> rpm</span></label>
+          <label>Throttle <span><input type="number" id="runTps" min="0" max="85" step="0.5" value="10"> °</span></label>
+          <label>Water <span><input type="number" id="runWater" step="1"> <i id="runWaterUnit"></i></span></label>
+          <label>Air <span><input type="number" id="runAir" step="1"> <i id="runAirUnit"></i></span></label>
+          <label>Air pressure <span><input type="number" id="runBaro" min="450" max="800" step="1" value="760"> mmHg</span></label>
+          <label>Battery <span><input type="number" id="runBatt" min="8" max="15.5" step="0.1" value="13.5"> V</span></label>
+          <label>Since the engine fired
+            <select id="runStart">
+              <option value="0">long ago</option>
+              <option value="3200">about 800 turns</option>
+              <option value="3800">about 200 turns</option>
+              <option value="3950">about 50 turns</option>
+              <option value="4000">just now</option>
+            </select>
+          </label>
+        </form>
+        <table class="cells runtable" id="runTable">
+          <thead><tr id="runHead"></tr></thead>
+          <tbody id="runRows"></tbody>
+        </table>
+        <p class="hint" id="runFoot"></p>
+        <div class="replay" id="replayBar" hidden>
+          <button type="button" id="replayBtn">Run the ride through this chip</button>
+          <p class="hint" id="replayNote"></p>
+        </div>
+        <p class="hint">
+          Checked so far against one bike: an idle and a short part-throttle hold, where it matched the ECU's own
+          figures to within about one and a half percent. Not checked on the road or at full load. Timing is not
+          modelled, so this is what the ECU would report, not what reaches the injector to the microsecond.
+        </p>
+      </div>
+    </section>
+
     <div class="columns">
       <section class="panel traces" aria-label="Traces over time">
         <div class="panel-head">
@@ -149,6 +193,8 @@
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="log.js"></script>
 <script src="chip.js"></script>
+<script src="hc11.js"></script>
+<script src="ecu.js"></script>
 <script src="viewer.js"></script>
 </body>
 </html>

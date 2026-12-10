@@ -21,8 +21,9 @@
   const TRACES = [
     { key: 'rpm', label: 'Engine speed', unit: 'rpm', digits: 0, min: 0, max: 11000, redFrom: 10300 },
     { key: 'tps_deg', label: 'Throttle', unit: '°', digits: 1, min: 0, max: 80 },
-    { key: 'inj_ms', label: 'Injector time', unit: 'ms', digits: 2, min: 0 },
-    { key: 'advance_deg', label: 'Spark advance', unit: '°', digits: 1, min: 0 },
+    // ghost: what a chip's own code makes of the same ride, once it has been run through (see replayRide)
+    { key: 'inj_ms', label: 'Injector time', unit: 'ms', digits: 2, min: 0, ghost: 'inj_pred' },
+    { key: 'advance_deg', label: 'Spark advance', unit: '°', digits: 1, min: 0, ghost: 'adv_pred' },
     { key: 'speed_shown', label: 'Road speed', get unit() { return U.speed; }, digits: 0, min: 0 },
     // only in logs from a phone with a barometer
     { key: 'height_shown', label: 'Height above start', get unit() { return U.height; }, digits: 0 },
@@ -190,12 +191,16 @@
   }
 
   function setUnits(imperial) {
+    // the two temperatures typed into "Run this chip" are in the units on show, so they change with them
+    const typed = ['runWater', 'runAir'].map((id) => fromShownTemp(parseFloat($(id).value)));
     U.imperial = imperial;
+    ['runWater', 'runAir'].forEach((id, k) => { if (typed[k] === typed[k]) $(id).value = Math.round(U.degC(typed[k])); });
     try { localStorage.setItem('m16-units', imperial ? 'imperial' : 'metric'); } catch (e) { /* private browsing: not remembered, still works */ }
     if (!state.log && !state.chip) return;
     deriveShown();
     if (state.log) { fillSummary(); drawTrack(); }
     refreshGridControls();
+    refreshRun();
     drawAll();
   }
 
@@ -207,6 +212,7 @@
     state.pair = state.chip && state.chipB ? Chip.diff(state.chip, state.chipB) : null;
     state.edits = state.chip && state.orig ? Chip.diff(state.orig, state.chip) : null;
     fillCellTable();
+    refreshRun();
   }
 
   // ------------------------------------------------------------------ chip image
@@ -388,6 +394,8 @@
       const top = PAD.top + k * (panelH + PAD.gap);
       const a = log.cols[tr.key];
       const r = Log.range(a);
+      const ghosts = tr.ghost ? [log.cols[tr.ghost], log.cols[tr.ghost + '_b']].filter(Boolean) : [];
+      for (const gh of ghosts) { const gr = Log.range(gh); if (gr.count) { r.min = Math.min(r.min, gr.min); r.max = Math.max(r.max, gr.max); } }
       const lo = tr.min !== undefined ? tr.min : r.min;
       let hi = tr.max !== undefined ? tr.max : r.max;
       if (!(hi > lo)) hi = lo + 1;
@@ -430,11 +438,24 @@
       }
       flush();
       g.stroke();
+      // a chip's prediction over the top, in the needle's colour; a second chip's as a broken line
+      ghosts.forEach((gh, gi) => {
+        g.strokeStyle = css.needle; g.lineWidth = 1.2; g.globalAlpha = 0.9; g.setLineDash(gi ? [5, 4] : []);
+        g.beginPath();
+        let pen = false;
+        for (let i = i0; i <= i1; i++) {
+          const v = gh[i];
+          if (v !== v) { pen = false; continue; }
+          const x = xOf(log.t[i], w), y = yOf(v);
+          if (pen) g.lineTo(x, y); else { g.moveTo(x, y); pen = true; }
+        }
+        g.stroke(); g.setLineDash([]); g.globalAlpha = 1;
+      });
       g.restore();
       // name of the trace, top left, in text colour
       g.fillStyle = css.ink; g.textAlign = 'left';
       g.font = '500 13px Barlow, system-ui, sans-serif';
-      const name = tr.label + ', ' + tr.unit;
+      const name = tr.label + ', ' + tr.unit + (ghosts.length ? '   (red: the chip\'s own code)' : '');
       const tw = g.measureText(name).width;
       g.fillStyle = css.face; g.globalAlpha = 0.85; g.fillRect(PAD.left + 4, top + 2, tw + 8, 18); g.globalAlpha = 1;
       g.fillStyle = css.ink; g.fillText(name, PAD.left + 8, top + 11);
@@ -469,7 +490,11 @@
     const log = state.log, i = state.cursor, c = log.cols;
     const grid = activeGrid();
     const items = [['Time', clock(log.t[i]) + ' <small>' + (log.t[i] % 1).toFixed(2).slice(1) + '</small>']];
-    for (const tr of activeTraces()) items.push([tr.label, num(c[tr.key][i], tr.digits) + ' <small>' + tr.unit + '</small>']);
+    for (const tr of activeTraces()) {
+      items.push([tr.label, num(c[tr.key][i], tr.digits) + ' <small>' + tr.unit + '</small>']);
+      const gh = tr.ghost && c[tr.ghost], ghB = tr.ghost && c[tr.ghost + '_b'];
+      if (gh && gh[i] === gh[i]) items.push([tr.label + ', chip\'s code', num(gh[i], tr.digits) + ' <small>' + tr.unit + '</small>' + (ghB && ghB[i] === ghB[i] ? ' <small>and</small> ' + num(ghB[i], tr.digits) : '')]);
+    }
     if (c.rpm_per_kmh && c.rpm_per_kmh[i] === c.rpm_per_kmh[i]) items.push(['Engine speed per ' + U.speed, num(c.rpm_per_kmh[i] / U.kmh(1), 1)]);
     if (c.water_c) items.push(['Water', num(U.degC(c.water_c[i]), 0) + ' <small>' + U.temp + '</small>']);
     if (c.air_c && c.air_c[i] === c.air_c[i]) items.push(['Air', num(U.degC(c.air_c[i]), 0) + ' <small>' + U.temp + '</small>']);
@@ -1138,6 +1163,180 @@
     });
   }
 
+
+  // ------------------------------------------------------------------ run this chip
+
+  const RUN_ROWS = [
+    { label: 'Injector time, horizontal cylinder', cls: 'lead', get: (r) => r.injMs, digits: 3, unit: 'ms' },
+    { label: 'Injector time, vertical cylinder', cls: 'lead', get: (r) => r.injVertMs, digits: 3, unit: 'ms' },
+    { label: 'Spark advance', cls: 'lead', get: (r) => r.advance, digits: 1, unit: '°' },
+    { label: 'From the fuel map', cls: 'part', get: (r) => r.baseMs, digits: 3, unit: 'ms' },
+    { label: 'Air pressure', cls: 'part', get: (r) => r.altitudeX, digits: 3, unit: '×' },
+    { label: 'Air temperature', cls: 'part', get: (r) => r.airX, digits: 3, unit: '×' },
+    { label: 'Water temperature', cls: 'part', get: (r) => r.waterX, digits: 3, unit: '×' },
+    { label: 'Start enrichment and the rest', cls: 'part', get: (r) => r.restX, digits: 3, unit: '×' },
+    { label: 'Injector opening time, added on top', cls: 'part', get: (r) => r.openingMs, digits: 3, unit: 'ms' },
+  ];
+  let runTimer = 0;
+
+  /** The sensor calibration for a chip, worked out once per image by running its program. */
+  function calibrationOf(chip) {
+    if (!chip._run || chip._run.bytes !== chip.bytes) {
+      const build = Ecu.identify(chip.bytes);
+      chip._run = { bytes: chip.bytes, build, cal: build ? Ecu.calibrate(chip.bytes) : null };
+    }
+    return chip._run;
+  }
+  function tpsRawFor(deg) {
+    let best = 0, err = Infinity;
+    for (let raw = 0; raw < 256; raw++) { const e = Math.abs(Log.throttleDeg(raw) - deg); if (e < err) { err = e; best = raw; } }
+    return best;
+  }
+  const fromShownTemp = (v) => (U.imperial ? (v - 32) * 5 / 9 : v);
+
+  function runInputs() {
+    const n = (id, d) => { const v = parseFloat($(id).value); return v === v ? v : d; };
+    return {
+      rpm: Math.max(0, n('runRpm', 0)), tpsRaw: tpsRawFor(Math.max(0, n('runTps', 0))),
+      waterC: fromShownTemp(n('runWater', U.degC(80))), airC: fromShownTemp(n('runAir', U.degC(20))),
+      baroRaw: n('runBaro', 760) / Ecu.MMHG_PER_COUNT, battery: n('runBatt', 13.5), startCount: parseInt($('runStart').value, 10) || 0,
+    };
+  }
+
+  function refreshRun() {
+    const panel = $('runPanel');
+    if (!panel) return;
+    panel.hidden = !state.chip;
+    if (!state.chip) return;
+    if (state.pred && (state.pred.log !== state.log || state.pred.a !== state.chip.bytes || state.pred.b !== (state.chipB ? state.chipB.bytes : null))) dropPrediction();
+    const chips = [state.chip, state.chipB].filter(Boolean);
+    let runs;
+    try { runs = chips.map(calibrationOf); } catch (e) { runs = chips.map(() => ({ build: null, cal: null, failed: true })); }
+    const known = runs.map((r) => !!r.build);
+    $('runBuild').textContent = chips.map((c, k) => c.name + ': ' + (known[k] ? runs[k].build.name : 'a program this page cannot run')).join('. ') + '.';
+    $('runBody').hidden = !known[0];
+    if (!known[0]) {
+      $('runBuild').textContent += ' It can run the two 916 program builds, which some 748 chips share. Others (the 996, the 748R, the P8) each need mapping first.';
+      return;
+    }
+    $('runWaterUnit').textContent = U.temp; $('runAirUnit').textContent = U.temp;
+    if ($('runWater').value === '') $('runWater').value = Math.round(U.degC(80));
+    if ($('runAir').value === '') $('runAir').value = Math.round(U.degC(20));
+    $('replayBar').hidden = !state.log;
+    computeRun();
+  }
+
+  function computeRun() {
+    if (!state.chip || !$('runBody') || $('runBody').hidden) return;
+    const chips = [state.chip, state.chipB].filter((c) => c && calibrationOf(c).build);
+    const s = runInputs();
+    let results;
+    try { results = chips.map((c) => Ecu.point(c.bytes, calibrationOf(c).cal, s)); } catch (e) {
+      $('runRows').innerHTML = ''; $('runFoot').textContent = 'The program stopped where this page cannot follow it: ' + e.message + '.';
+      return;
+    }
+    const two = results.length === 2;
+    $('runHead').innerHTML = '<th scope="col"></th>' + chips.map((c) => '<th scope="col">' + escapeHtml(c.name) + '</th>').join('') + (two ? '<th scope="col">Difference</th>' : '');
+    $('runRows').innerHTML = RUN_ROWS.map((row) => {
+      const v = results.map(row.get);
+      const cell = (x) => (row.unit === '×' ? '× ' + num(x, row.digits) : num(x, row.digits) + ' ' + row.unit);
+      let diff = '';
+      if (two) {
+        const d = v[1] - v[0];
+        diff = '<td>' + (Math.abs(d) < Math.pow(10, -row.digits) / 2 ? 'same'
+          : (d > 0 ? '+' : '−') + num(Math.abs(d), row.digits) + (row.unit === '×' ? '' : ' ' + row.unit) +
+            (row.unit === 'ms' && v[0] > 0 ? ' (' + (d > 0 ? '+' : '−') + num(Math.abs(d / v[0]) * 100, 1) + '%)' : '')) + '</td>';
+      }
+      return '<tr class="' + row.cls + '"><th scope="row">' + row.label + '</th>' + v.map((x) => '<td>' + cell(x) + '</td>').join('') + diff + '</tr>';
+    }).join('');
+    const r = results[0];
+    $('runFoot').textContent = (s.rpm > 0 ? '' : 'Engine stopped: the injector figure is what the program holds ready for cranking. ') +
+      'As the program read the inputs: throttle ' + num(Log.throttleDeg(r.tpsRaw), 1) + '°, water ' + num(U.degC(r.waterC), 0) + ' ' + U.temp +
+      ', air ' + num(U.degC(r.airC), 0) + ' ' + U.temp + ', ' + num(r.baroRaw * Ecu.MMHG_PER_COUNT, 0) + ' mmHg, ' + num(r.battery, 1) + ' V. ' +
+      'Injector time is the fuel map figure times each factor below it; the opening time is added at the injector and is not in the figure the ECU reports.';
+  }
+  const escapeHtml = (t) => String(t).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]);
+
+  function dropPrediction() {
+    state.pred = null;
+    if (state.log) for (const k of ['inj_pred', 'adv_pred', 'inj_pred_b', 'adv_pred_b']) delete state.log.cols[k];
+    if ($('replayNote')) $('replayNote').textContent = '';
+  }
+
+  /** One log row as the readings the diagnostic plug gave. Logs from before 0.9 scaled pressure at 3 mmHg a count. */
+  function rowReadings(log, i) {
+    const c = log.cols, v = (a, d) => (a && a[i] === a[i] ? a[i] : d);
+    return {
+      rpm: v(c.rpm, 0), tpsRaw: v(c.tps_raw, 16), waterC: v(c.water_c, 80), airC: v(c.air_c, 20),
+      baroRaw: c.baro_raw ? v(c.baro_raw, 234) : v(c.baro_mmhg, 702) / 3, battery: v(c.battery_v, 13.5),
+      screw: c.mix_screw && c.mix_screw[i] === c.mix_screw[i] ? c.mix_screw[i] : undefined,
+    };
+  }
+
+  /** How far into its start enrichment the engine was when the log began: the countdown that best fits the first samples. */
+  function fitStartCount(chip, log) {
+    const run = calibrationOf(chip), c = log.cols, upTo = Math.min(log.n, 60);
+    let best = 0, bestErr = Infinity;
+    for (const count of [0, 1000, 2000, 2500, 3000, 3200, 3400, 3600, 3700, 3800, 3850, 3900, 3950, 4000]) {
+      const rp = Ecu.replayer(chip.bytes, run.cal, rowReadings(log, 0), count);
+      let err = 0, n = 0;
+      for (let i = 0; i < upTo; i++) {
+        const r = rp.row(rowReadings(log, i), i ? log.t[i] - log.t[i - 1] : 0);
+        if (i > 3 && c.rpm[i] > 500 && c.inj_ms[i] > 0) { err += Math.abs(r.injMs - c.inj_ms[i]) / c.inj_ms[i]; n++; }
+      }
+      if (n && err / n < bestErr) { bestErr = err / n; best = count; }
+    }
+    return best;
+  }
+
+  function replayRide() {
+    const log = state.log, chips = [state.chip, state.chipB].filter((c) => c && calibrationOf(c).build);
+    if (!log || !chips.length || !log.cols.inj_ms || !log.cols.tps_raw) { $('replayNote').textContent = 'This log lacks the columns a replay needs.'; return; }
+    dropPrediction();
+    const btn = $('replayBtn'); btn.disabled = true;
+    const startCount = fitStartCount(chips[0], log);
+    const players = chips.map((c) => Ecu.replayer(c.bytes, calibrationOf(c).cal, rowReadings(log, 0), startCount));
+    const inj = chips.map(() => new Float64Array(log.n).fill(NaN)), adv = chips.map(() => new Float64Array(log.n).fill(NaN));
+    const token = { log, a: state.chip.bytes, b: state.chipB ? state.chipB.bytes : null };
+    let i = 0;
+    const chunk = () => {
+      if (state.log !== token.log || state.chip.bytes !== token.a) { btn.disabled = false; return; }    // something else was opened meanwhile
+      const until = Math.min(log.n, i + 400);
+      try {
+        for (; i < until; i++) {
+          const s = rowReadings(log, i), dt = i ? log.t[i] - log.t[i - 1] : 0;
+          players.forEach((p, k) => { const r = p.row(s, dt); if (s.rpm > 0) { inj[k][i] = r.injMs; adv[k][i] = r.advance; } });
+        }
+      } catch (e) { btn.disabled = false; $('replayNote').textContent = 'The program stopped where this page cannot follow it: ' + e.message + '.'; return; }
+      if (i < log.n) { $('replayNote').textContent = 'Running the ride: ' + Math.round(i / log.n * 100) + '%'; setTimeout(chunk, 0); return; }
+      log.cols.inj_pred = inj[0]; log.cols.adv_pred = adv[0];
+      if (chips.length > 1) { log.cols.inj_pred_b = inj[1]; log.cols.adv_pred_b = adv[1]; }
+      state.pred = token;
+      // how well the first chip's code accounts for what the ECU reported
+      const c = log.cols, e = [];
+      let near = 0, advNear = 0, n = 0;
+      for (let k = 4; k < log.n; k++) {
+        if (!(c.rpm[k] > 500) || !(c.inj_ms[k] > 0) || inj[0][k] !== inj[0][k]) continue;
+        const d = (inj[0][k] - c.inj_ms[k]) / c.inj_ms[k] * 100;
+        e.push(d); n++; if (Math.abs(d) <= 5) near++;
+        if (Math.abs(adv[0][k] - c.advance_deg[k]) <= 1.5) advNear++;
+      }
+      e.sort((x, y) => x - y);
+      const med = e.length ? e[e.length >> 1] : NaN;
+      $('replayNote').textContent = !n ? 'The engine never ran in this log, so there is nothing to compare.'
+        : 'Drawn over the injector and advance traces. ' + chips[0].name + ' accounts for the ECU\'s reported injector time to within 5% in ' +
+          Math.round(near / n * 100) + '% of samples (typical difference ' + (med > 0 ? '+' : '') + num(med, 1) + '%), and its advance to within 1.5° in ' +
+          Math.round(advNear / n * 100) + '%. Start enrichment taken as ' + (startCount ? (4000 - startCount) + ' turns in when the log began' : 'long finished') +
+          '. Expect gaps while the throttle is moving: the log reads throttle and injector time a few hundredths of a second apart. ' +
+          'A steady gap means the chip in the ECU is not this one, or a sensor or the mixture screw is doing something the log does not show.' +
+          (chips.length > 1 ? ' The broken line is what ' + chips[1].name + ' would have done on the same ride.' : '');
+      btn.disabled = false;
+      drawTimeline(); drawReadout();
+    };
+    $('replayNote').textContent = 'Running the ride: 0%';
+    setTimeout(chunk, 0);
+  }
+
   function drawAll() {
     readCss();
     if (!state.log) { if (state.chip) drawGrid(); return; }
@@ -1145,6 +1344,11 @@
   }
 
   function init() {
+    for (const id of ['runRpm', 'runTps', 'runWater', 'runAir', 'runBaro', 'runBatt', 'runStart']) {
+      $(id).addEventListener('input', () => { clearTimeout(runTimer); runTimer = setTimeout(computeRun, 120); });
+    }
+    $('runForm').addEventListener('submit', (e) => e.preventDefault());
+    $('replayBtn').addEventListener('click', replayRide);
     readCss();
     $('openBtn').addEventListener('click', () => $('fileInput').click());
     $('fileInput').addEventListener('change', (e) => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; });
