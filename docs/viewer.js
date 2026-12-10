@@ -13,6 +13,8 @@
     get speed() { return this.imperial ? 'mph' : 'km/h'; },
     get temp() { return this.imperial ? '°F' : '°C'; },
     kmh(v) { return this.imperial ? v * MPH_PER_KMH : v; },
+    get height() { return this.imperial ? 'ft' : 'm'; },
+    metres(v) { return this.imperial ? v * 3.28084 : v; },
     degC(v) { return this.imperial ? v * 9 / 5 + 32 : v; },
   };
 
@@ -22,6 +24,8 @@
     { key: 'inj_ms', label: 'Injector time', unit: 'ms', digits: 2, min: 0 },
     { key: 'advance_deg', label: 'Spark advance', unit: '°', digits: 1, min: 0 },
     { key: 'speed_shown', label: 'Road speed', get unit() { return U.speed; }, digits: 0, min: 0 },
+    // only in logs from a phone with a barometer
+    { key: 'height_shown', label: 'Height above start', get unit() { return U.height; }, digits: 0 },
   ];
   const MAP_CHANNELS = [
     { key: 'speed_shown', label: 'Road speed', get unit() { return U.speed; }, digits: 0 },
@@ -130,6 +134,8 @@
     state.log = log; state.name = name;
     state.summary = Log.summary(log);
     state.track = Log.track(log);
+    state.terrain = Log.terrain(log);
+    state.baro = Log.baro(log);
     state.t0 = log.t[0]; state.t1 = log.t[log.n - 1];
     if (state.t1 <= state.t0) state.t1 = state.t0 + 1;
     state.cursor = 0; state.pinned = false;
@@ -164,6 +170,11 @@
     $('sumKmh').textContent = s.kmh.count ? num(U.kmh(s.kmh.max), 0) + ' ' + U.speed : 'no GPS in this log';
     $('sumWater').textContent = s.water.count ? num(U.degC(s.water.min), 0) + ' to ' + num(U.degC(s.water.max), 0) + ' ' + U.temp : 'none';
     $('sumBattery').textContent = s.battery.count ? num(s.battery.min, 1) + ' to ' + num(s.battery.max, 1) + ' V' : 'none';
+    const b = state.baro;
+    $('sumBaroRow').hidden = !b;      // only logs from a phone with a barometer have anything to say here
+    $('sumBaro').textContent = !b ? ''
+      : Math.abs(b.diff) <= 12 ? 'ECU agrees with the phone, ' + num(b.phone, 0) + ' mmHg'
+      : 'ECU reads ' + num(Math.abs(b.diff), 0) + ' mmHg ' + (b.diff < 0 ? 'below' : 'above') + ' the phone (' + num(b.ecu, 0) + ' against ' + num(b.phone, 0) + ')';
   }
 
   const NO_LOG = { n: 0, t: new Float64Array(0), cols: { rpm: new Float64Array(0) } };
@@ -175,6 +186,7 @@
     if (!state.log) return;
     const src = state.log.cols.gps_kmh;
     state.log.cols.speed_shown = src ? src.map((v) => U.kmh(v)) : undefined;
+    state.log.cols.height_shown = state.terrain ? state.terrain.height.map((v) => U.metres(v)) : undefined;
   }
 
   function setUnits(imperial) {
@@ -462,6 +474,8 @@
     if (c.water_c) items.push(['Water', num(U.degC(c.water_c[i]), 0) + ' <small>' + U.temp + '</small>']);
     if (c.air_c && c.air_c[i] === c.air_c[i]) items.push(['Air', num(U.degC(c.air_c[i]), 0) + ' <small>' + U.temp + '</small>']);
     if (c.battery_v) items.push(['Battery', num(c.battery_v[i], 2) + ' <small>V</small>']);
+    if (state.terrain && state.terrain.grade[i] === state.terrain.grade[i]) items.push(['Gradient', (state.terrain.grade[i] > 0 ? '+' : '') + num(state.terrain.grade[i], 1) + ' <small>%</small>']);
+    if (c.baro_mmhg && c.baro_mmhg[i] === c.baro_mmhg[i]) items.push(['Barometer', num(c.baro_mmhg[i], 0) + (c.phone_baro_mmhg && c.phone_baro_mmhg[i] === c.phone_baro_mmhg[i] ? ' <small>ECU,</small> ' + num(c.phone_baro_mmhg[i], 0) + ' <small>phone, mmHg</small>' : ' <small>mmHg</small>')]);
     const cell = state.cells.cellOf[i];
     items.push(['Map cell', cell < 0 ? 'engine stopped' : grid.rpm[cell % 16] + ' <small>rpm</small> ' + degLabel(grid.deg[cell >> 4]) + '<small>°</small>']);
     $('readout').innerHTML = items.map(([k, v]) => '<div><dt>' + k + '</dt><dd>' + v + '</dd></div>').join('');

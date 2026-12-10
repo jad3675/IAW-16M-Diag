@@ -43,3 +43,18 @@ const stopped = L.parse('time_s,rpm,tps_deg\n0,0,0\n0.1,0,0\n');
 assert.strictEqual(L.cells(stopped, L.GRIDS['916']).total, 0, 'a stopped engine fills no cells');
 
 console.log('log.js: all checks pass');
+
+// height and gradient from the phone's barometer: the fixture climbs and falls 20 m around the lap
+const ter = L.terrain(log);
+assert(ter, 'fixture has phone pressure');
+const hr = L.range(ter.height), gr = L.range(ter.grade);
+assert(hr.max > 15 && hr.max < 25 && hr.min < -15 && hr.min > -25, 'height ' + hr.min + ' to ' + hr.max);
+assert(gr.count > 1000 && gr.max > 1.5 && gr.max < 4 && gr.min < -1.5 && gr.min > -4, 'gradient ' + gr.min + ' to ' + gr.max);
+const br = L.baro(log);
+assert(br && Math.abs(br.diff) < 2, 'fixture ECU barometer tracks the phone, diff ' + (br && br.diff));
+// a log from a phone without a barometer, or from before the column existed
+assert.strictEqual(L.terrain(noGps), null);
+assert.strictEqual(L.baro(noGps), null);
+const lowEcu = L.parse('time_s,rpm,baro_mmhg,phone_baro_mmhg\n0,0,681,737.2\n1,0,678,737.0\n2,0,681,');
+assert(Math.abs(L.baro(lowEcu).diff + 57.6) < 0.1 && L.baro(lowEcu).count === 2);
+assert(Math.abs(L.heightM(760)) < 1e-9 && Math.abs(L.heightM(737) - 258) < 6);

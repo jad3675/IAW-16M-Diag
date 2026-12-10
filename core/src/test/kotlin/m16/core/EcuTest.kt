@@ -558,4 +558,21 @@ class EcuTest {
         brief.screen(true, 0); brief.screen(false, 2 * s)
         assertEquals(null, brief.verdict(10 * s))
     }
+
+    @Test fun ecuBarometerIsJudgedAgainstThePhones() {
+        assertTrue(BaroCheck.verdict(735, 737.4, true).startsWith("The ECU's barometer agrees"))
+        val low = BaroCheck.verdict(680, 736.6, true)
+        assertTrue(low.contains("reads 57 mmHg below") && low.contains("680 against 737"), low)
+        assertTrue(BaroCheck.verdict(790, 737.0, true).contains("53 mmHg above"))
+        assertTrue(BaroCheck.verdict(680, null, false).contains("no barometer"))
+        assertTrue(BaroCheck.verdict(680, null, true).startsWith("Waiting"))
+        assertEquals("phone 737, ECU 57 lower", BaroCheck.brief(680, 736.6))
+        // the phone's pressure is the last column of a row, and empty when the phone has no sensor
+        val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
+            tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
+        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(","))
+        assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
+        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg"))
+    }
 }

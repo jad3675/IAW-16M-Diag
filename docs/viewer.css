@@ -113,6 +113,8 @@ body.dragging .empty, body.dragging .columns { outline: 3px solid var(--needle);
 .summary th { font-weight: 400; color: var(--ink-2); }
 .summary td { font-weight: 600; padding-left: 8px; padding-right: 18px; border-right: 1px solid var(--rule); }
 .summary td:last-child { border-right: 0; }
+.summary tr[hidden] { display: none; }
+.summary tr + tr { border-top: 1px solid var(--rule); }
 
 /* ---- layout ---- */
 

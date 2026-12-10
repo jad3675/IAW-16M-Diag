@@ -168,7 +168,77 @@
     return out;
   }
 
-  const api = { SIZE, GRIDS, nearest, throttleDeg, parse, indexAt, range, summary, cells, track };
+  /** Height in the standard atmosphere for a pressure in mmHg. Only differences of it are used. */
+  const heightM = (mmHg) => 44330.8 * (1 - Math.pow(mmHg / 760, 0.190263));
+
+  /**
+   * Height above the start and road gradient, from the phone's barometer. Null when the log has no
+   * phone pressure (the phone had no barometer, or the log predates the column). Height is relative
+   * because the weather moves absolute pressure by more than most hills do. Gradient needs road
+   * speed as well and is left empty where the bike is stopped or the GPS has nothing.
+   */
+  function terrain(log) {
+    const p = log.cols.phone_baro_mmhg;
+    if (!p || range(p).count < 2) return null;
+    const n = log.n, t = log.t;
+    // smooth with a 3 s time constant, forwards then backwards so the result does not lag
+    const sm = new Float64Array(n).fill(NaN);
+    const pass = (from, to, step) => {
+      let y = NaN, last = NaN;
+      for (let i = from; i !== to; i += step) {
+        const v = sm[i] === sm[i] ? sm[i] : p[i];
+        if (v !== v) { if (y === y) sm[i] = y; continue; }
+        if (y !== y) y = v;
+        else { const dt = Math.abs(t[i] - last); y += (v - y) * (1 - Math.exp(-Math.min(dt, 10) / 3)); }
+        last = t[i]; sm[i] = y;
+      }
+    };
+    pass(0, n, 1); pass(n - 1, -1, -1);
+    let first = NaN;
+    for (let i = 0; i < n && first !== first; i++) first = sm[i];
+    const h0 = heightM(first);
+    const height = new Float64Array(n).fill(NaN);
+    for (let i = 0; i < n; i++) if (sm[i] === sm[i]) height[i] = heightM(sm[i]) - h0;
+
+    const grade = new Float64Array(n).fill(NaN);
+    const kmh = log.cols.gps_kmh;
+    if (kmh) {
+      const dist = new Float64Array(n);
+      for (let i = 1; i < n; i++) {
+        const dt = t[i] - t[i - 1], v = kmh[i];
+        dist[i] = dist[i - 1] + (v === v && dt > 0 && dt < 2 ? (v / 3.6) * dt : 0);
+      }
+      // rise over about 40 m of road either side of each sample
+      let a = 0, b = 0;
+      for (let i = 0; i < n; i++) {
+        while (a < i && dist[i] - dist[a + 1] >= 40) a++;
+        if (b < i) b = i;
+        while (b < n - 1 && dist[b] - dist[i] < 40) b++;
+        const run = dist[b] - dist[a];
+        if (run >= 40 && kmh[i] >= 10 && height[a] === height[a] && height[b] === height[b]) grade[i] = (height[b] - height[a]) / run * 100;
+      }
+    }
+    return { height, grade };
+  }
+
+  /**
+   * The ECU's barometer against the phone's, over the samples where the bike was standing or slow
+   * (a phone in the airflow reads high). Null if the log lacks either reading.
+   */
+  function baro(log) {
+    const e = log.cols.baro_mmhg, p = log.cols.phone_baro_mmhg, kmh = log.cols.gps_kmh;
+    if (!e || !p) return null;
+    let se = 0, sp = 0, count = 0;
+    for (let i = 0; i < log.n; i++) {
+      if (e[i] !== e[i] || p[i] !== p[i]) continue;
+      if (kmh && kmh[i] > 30) continue;
+      se += e[i]; sp += p[i]; count++;
+    }
+    if (!count) return null;
+    return { ecu: se / count, phone: sp / count, diff: (se - sp) / count, count };
+  }
+
+  const api = { SIZE, GRIDS, nearest, throttleDeg, parse, indexAt, range, summary, cells, track, terrain, baro, heightM };
   root.M16Log = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

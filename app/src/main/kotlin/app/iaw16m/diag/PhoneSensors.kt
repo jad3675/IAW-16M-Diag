@@ -17,7 +17,7 @@ import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import m16.core.PhoneData
 
-/** GPS speed and position plus the phone's accelerometer, for the columns the ECU cannot supply. */
+/** GPS speed and position, the phone's accelerometer and its barometer, for what the ECU cannot supply. */
 class PhoneSensors(private val ctx: Context) : SensorEventListener, LocationListener {
     private val sensors = ctx.getSystemService(Context.SENSOR_SERVICE) as SensorManager
     private val locations = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -30,6 +30,45 @@ class PhoneSensors(private val ctx: Context) : SensorEventListener, LocationList
     @Volatile private var fix: Location? = null
     @Volatile private var gpsListening = false
     @Volatile private var running = false
+
+    // The barometer runs for the whole session, not just while recording, so the Live and Faults
+    // tabs can set the ECU's reading against it. Plenty of phones have none.
+    private val barometer: Sensor? = sensors.getDefaultSensor(Sensor.TYPE_PRESSURE)
+    val hasBarometer: Boolean get() = barometer != null
+    @Volatile private var pressureHpa = Double.NaN
+    @Volatile private var pressureAtNanos = 0L
+    private var pressureOn = false
+    private val pressureListener = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val v = e.values[0].toDouble()
+            if (v < 300 || v > 1100) return
+            // a light smoothing: the sensor is noisy by a few tenths of a millibar
+            val old = pressureHpa
+            pressureHpa = if (old.isNaN() || kotlin.math.abs(v - old) > 3) v else old + (v - old) * 0.2
+            pressureAtNanos = SystemClock.elapsedRealtimeNanos()
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    @Synchronized fun startBarometer() {
+        val b = barometer ?: return
+        if (pressureOn) return
+        pressureOn = sensors.registerListener(pressureListener, b, SensorManager.SENSOR_DELAY_UI)
+    }
+
+    @Synchronized fun stopBarometer() {
+        if (!pressureOn) return
+        sensors.unregisterListener(pressureListener)
+        pressureOn = false
+        pressureHpa = Double.NaN
+    }
+
+    /** The phone's pressure reading if it has a barometer and has heard from it in the last five seconds. */
+    fun pressureMmHg(): Double? {
+        val v = pressureHpa
+        if (v.isNaN() || SystemClock.elapsedRealtimeNanos() - pressureAtNanos > 5_000_000_000L) return null
+        return v * m16.core.BaroCheck.MMHG_PER_HPA
+    }
 
     fun hasLocationPermission(): Boolean =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -82,6 +121,7 @@ class PhoneSensors(private val ctx: Context) : SensorEventListener, LocationList
             lat = f?.latitude, lon = f?.longitude,
             accuracyM = f?.takeIf { it.hasAccuracy() }?.accuracy?.toDouble(),
             accelX = ax, accelY = ay, accelZ = az,
+            pressureMmHg = pressureMmHg(),
         )
     }
 

@@ -40,7 +40,9 @@ Known unknowns:
 - Whether every KKL cable works without the L-line connected.
 - Whether aftermarket chips that altered the firmware still answer diagnostics. One that changed
   only the tables does.
-- The barometer's scaling. The one bike tried reads about 60 mmHg lower than the weather says.
+- The barometer's scaling. The one bike tried reads about 55 mmHg below the true local pressure
+  (not the weather report, which is corrected to sea level). The app now shows the phone's own
+  barometer beside the ECU's to settle whether that is the scaling or the sensor.
 - The coil tests. They run, but nobody has watched a spark.
 - Screen-off recording on Android 14 and later, which is strict about background services.
 
@@ -48,9 +50,9 @@ Known unknowns:
 
 | Tab | What you get |
 |---|---|
-| **Live** | RPM, throttle (volts and degrees), injector time, spark advance, water and air temperature, barometer, battery. Smoothed so it can be read, with a Hold button. |
+| **Live** | RPM, throttle (volts and degrees), injector time, spark advance, water and air temperature, barometer (with the phone's own beside it, on phones that have one), battery. Smoothed so it can be read, with a Hold button. |
 | **Record** | CSV logging with GPS speed and accelerometer, a heat map of time spent in each fuel-map cell, 3D map views, saved logs with street-map replay and log-to-log comparison. |
-| **Faults** | Present and stored faults in plain words, with clear. |
+| **Faults** | Present and stored faults in plain words, with clear. Also checks the ECU's barometer against the phone's, which the ECU cannot do for itself. |
 | **Tests** | Fuel pump, both injectors, both coils, tachometer. Throttle setup lives here too. |
 | **Log** | Adapter, ECU part number, wake-up code, and the raw protocol trace. Shareable. |
 
@@ -60,12 +62,16 @@ One CSV row per ECU sample, about 15 a second. Columns:
 
     time_s, rpm, tps_raw, tps_deg, inj_ms, advance_deg, water_c, air_c, baro_mmhg, battery_v,
     fgstat_hex, rpm_cell, tps_cell, gps_kmh, rpm_per_kmh, gps_lat, gps_lon, gps_acc_m,
-    accel_x, accel_y, accel_z
+    accel_x, accel_y, accel_z, phone_baro_mmhg
 
 - Engine speed, throttle and injector time are fresh in every row, spark advance in every other row,
   and the slow values (temperatures, barometer, battery) about once a second.
 - `rpm_cell` and `tps_cell` place the sample on the 16 x 16 fuel map.
 - `rpm_per_kmh` is constant in any one gear, so it tells you the gear without a gear sensor.
+- `phone_baro_mmhg` is the phone's own barometer: true local pressure. Not every phone has one, and
+  the column is empty on those that do not. The log viewer turns it into height above the start
+  and road gradient. A phone out in the airflow reads high at speed, so compare it with the ECU's
+  figure at a standstill.
 - Injector time is the horizontal cylinder's. The stock protocol does not expose the vertical one.
 - Logs are saved in the app's own folder. Share them, or copy them to Downloads, from the Record tab.
 - A log records where the bike was, to the metre, including where the ride started. Share and

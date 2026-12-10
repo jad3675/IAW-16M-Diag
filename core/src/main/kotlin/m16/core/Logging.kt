@@ -11,6 +11,8 @@ data class PhoneData(
     val accelX: Double? = null,
     val accelY: Double? = null,
     val accelZ: Double? = null,
+    /** The phone's own barometer, where it has one. True local pressure, not corrected to sea level. */
+    val pressureMmHg: Double? = null,
 )
 
 /**
@@ -19,7 +21,7 @@ data class PhoneData(
  */
 object CsvLog {
     const val HEADER = "time_s,rpm,tps_raw,tps_deg,inj_ms,advance_deg,water_c,air_c,baro_mmhg,battery_v," +
-        "fgstat_hex,rpm_cell,tps_cell,gps_kmh,rpm_per_kmh,gps_lat,gps_lon,gps_acc_m,accel_x,accel_y,accel_z"
+        "fgstat_hex,rpm_cell,tps_cell,gps_kmh,rpm_per_kmh,gps_lat,gps_lon,gps_acc_m,accel_x,accel_y,accel_z,phone_baro_mmhg"
 
     /** Columns that say where the bike was. Road speed is not among them. */
     private val POSITION_COLUMNS = setOf("gps_lat", "gps_lon")
@@ -54,7 +56,7 @@ object CsvLog {
             d.baroMmHg.toString(), f(d.batteryV, 2), d.fgstat.hex2(),
             MapGrid.rpmCell(d.rpm).toString(), MapGrid.tpsCell(d.tpsRaw).toString(),
             f(p.speedKmh, 1), f(ratio, 1), f(p.lat, 6), f(p.lon, 6), f(p.accuracyM, 1),
-            f(p.accelX, 2), f(p.accelY, 2), f(p.accelZ, 2),
+            f(p.accelX, 2), f(p.accelY, 2), f(p.accelZ, 2), f(p.pressureMmHg, 1),
         ).joinToString(",")
     }
 }
@@ -149,5 +151,41 @@ class ScreenOffTally {
             ": $span, $rows rows (%.1f a second), longest gap %.1f s, ".format(rate, gap / 1e9) +
             (if (fixes == 0) "no new GPS positions" else "a new GPS position every %.1f s".format(secs / fixes)) +
             (if (accelChanges == 0) ", accelerometer silent" else ", accelerometer live") + "."
+    }
+}
+
+/**
+ * The ECU's barometer set against the phone's. The ECU trims fuel by its own reading and never
+ * flags a sensor that is wrong but still in range, so this is the only check there is. Not every
+ * phone has a barometer.
+ */
+object BaroCheck {
+    const val MMHG_PER_HPA = 0.750062
+    /** The ECU reads in steps of 3 mmHg and a phone is good to a couple, so this much apart is agreement. */
+    const val AGREE_WITHIN_MMHG = 12.0
+
+    fun agrees(ecuMmHg: Int, phoneMmHg: Double): Boolean = kotlin.math.abs(ecuMmHg - phoneMmHg) <= AGREE_WITHIN_MMHG
+
+    /** A few words for under the barometer reading. */
+    fun brief(ecuMmHg: Int, phoneMmHg: Double): String {
+        val d = Math.round(ecuMmHg - phoneMmHg).toInt()
+        val phone = Math.round(phoneMmHg).toInt()
+        return when {
+            d == 0 -> "phone $phone, the same"
+            d < 0 -> "phone $phone, ECU ${-d} lower"
+            else -> "phone $phone, ECU $d higher"
+        }
+    }
+
+    /** The whole finding in a sentence or two, for the Faults tab. */
+    fun verdict(ecuMmHg: Int, phoneMmHg: Double?, phoneHasBarometer: Boolean): String {
+        if (!phoneHasBarometer) return "This phone has no barometer, so the ECU's barometer cannot be checked against it."
+        if (phoneMmHg == null) return "Waiting for the phone's barometer."
+        val phone = Math.round(phoneMmHg).toInt()
+        val d = Math.round(ecuMmHg - phoneMmHg).toInt()
+        if (agrees(ecuMmHg, phoneMmHg)) return "The ECU's barometer agrees with this phone's: $ecuMmHg against $phone mmHg."
+        return "The ECU's barometer reads ${kotlin.math.abs(d)} mmHg ${if (d < 0) "below" else "above"} this phone's: " +
+            "$ecuMmHg against $phone mmHg. The ECU trims fuel by this reading and does not flag a sensor that is wrong " +
+            "but in range. Either its sensor has drifted or this app's scaling of it is off."
     }
 }

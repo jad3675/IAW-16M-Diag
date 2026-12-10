@@ -12,7 +12,7 @@ import random
 from pathlib import Path
 
 HEADER = ("time_s,rpm,tps_raw,tps_deg,inj_ms,advance_deg,water_c,air_c,baro_mmhg,battery_v,"
-          "fgstat_hex,rpm_cell,tps_cell,gps_kmh,rpm_per_kmh,gps_lat,gps_lon,gps_acc_m,accel_x,accel_y,accel_z")
+          "fgstat_hex,rpm_cell,tps_cell,gps_kmh,rpm_per_kmh,gps_lat,gps_lon,gps_acc_m,accel_x,accel_y,accel_z,phone_baro_mmhg")
 
 # 916 fuel map breakpoints, as in the app
 RPM_AXIS = [1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 7000, 7800, 8600, 9500, 10500]
@@ -138,6 +138,7 @@ def speed_profile(curv, seg_len):
 
 def main():
     random.seed(916)
+    baro_noise = random.Random(1995)     # its own stream, so adding it left the rest of the ride as it was
     pts, s_at, length, curv = build_loop()
     n = len(pts)
     seg_len = length / n
@@ -245,13 +246,17 @@ def main():
         g_kmh = fix[0] if fix else None
         ratio = rpm / g_kmh if g_kmh and g_kmh >= 10 else None
         lateral = v * v * curv[i]
+        # a hill the lap climbs and descends, 20 m either side of 290 m, as the phone's barometer sees it
+        height = 20.0 * math.sin(2 * math.pi * dist / length)
+        pressure = 760.0 * (1 - (290.0 + height) / 44330.8) ** 5.25588 + baro_noise.gauss(0, 0.03)
         rows.append(",".join([
             fmt(t, 3), str(int(rpm)), str(raw), fmt(deg, 1), fmt(max(0.0, inj), 3), fmt(adv, 1),
-            str(int(round(water))), str(air), "747", fmt(battery, 2), f"{fgstat:02X}",
+            str(int(round(water))), str(air), str(int(round(pressure / 3)) * 3), fmt(battery, 2), f"{fgstat:02X}",
             str(nearest(RPM_AXIS, int(rpm))), str(nearest(TPS_AXIS_DEG, deg)),
             fmt(g_kmh, 1), fmt(ratio, 1),
             fmt(fix[1] if fix else None, 6), fmt(fix[2] if fix else None, 6), fmt(fix[3] if fix else None, 1),
             fmt(lateral + random.gauss(0, 0.25), 2), fmt(accel + random.gauss(0, 0.25), 2), fmt(random.gauss(0, 0.3), 2),
+            fmt(pressure, 1),
         ]))
         t += dt
         phase_t += dt

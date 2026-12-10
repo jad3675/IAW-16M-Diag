@@ -78,6 +78,9 @@ data class Ui(
     val hold: Boolean = false,
     val rec: RecUi? = null,
     val gps: String? = null,
+    /** The phone's own barometer in mmHg, null when it has none or has not reported yet. */
+    val phoneBaro: Double? = null,
+    val hasPhoneBaro: Boolean = false,
     val notice: String? = null,
     val heat: FloatArray? = null,
     val cell: Int? = null,
@@ -168,6 +171,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         }
         ContextCompat.registerReceiver(app, receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED)
         log("16M Diag ${BuildInfo.VERSION}")
+        _ui.update { it.copy(hasPhoneBaro = sensors.hasBarometer) }
         LogService.onNote = { note -> log(note); _ui.update { it.copy(notice = note) } }
         refreshLogs()
         restoreChip()
@@ -598,6 +602,8 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 var lastShown = 0L
                 val poller = LivePoller(ecu)
                 var lastSample = 0L
+                sensors.startBarometer()
+                if (!sensors.hasBarometer) log("This phone has no barometer: nothing to check the ECU's against")
                 while (!stop) {
                     when (val cmd = commands.poll()) {
                         is Cmd.ReadFaults -> runCatching { ecu.readFaults() }
@@ -645,6 +651,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                             val heat = usage.snapshot()
                             _ui.update {
                                 val base = it.copy(pollHz = rate, rec = recNow, gps = gps, heat = heat, cell = cell,
+                                    phoneBaro = sensors.pressureMmHg(),
                                     injMeans = injMeans.snapshot(), advMeans = advMeans.snapshot(),
                                     sweep = sweep?.result() ?: it.sweep)
                                 if (it.hold) base else base.copy(live = shown)
@@ -680,6 +687,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 endStatus = if (stop) "Disconnected" else (e.message ?: e.javaClass.simpleName)
             } finally {
                 stopRecording()
+                sensors.stopBarometer()
                 runCatching { transport.close() }
                 log(endStatus)
                 _ui.update { it.copy(conn = Conn.DISCONNECTED, status = endStatus, test = null, pollHz = 0.0, cell = null) }
@@ -729,6 +737,6 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.8.5"
+    const val VERSION = "0.8.6"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
 }

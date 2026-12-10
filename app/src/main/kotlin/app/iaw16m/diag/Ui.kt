@@ -236,7 +236,8 @@ private fun LiveScreen(ui: Ui, onHold: () -> Unit) {
             Tile("Advance", "%.1f".format(d.advanceDeg), "°", Modifier.weight(1f))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("Barometer", d.baroMmHg.toString(), "mmHg", Modifier.weight(1f), sub = "${d.baroMbar} mbar")
+            Tile("Barometer", d.baroMmHg.toString(), "mmHg", Modifier.weight(1f),
+                sub = ui.phoneBaro?.let { m16.core.BaroCheck.brief(d.baroMmHg, it) } ?: "${d.baroMbar} mbar")
             Tile("TPS trim", (d.tpsTrimRaw - 128).toString(), "", Modifier.weight(1f), sub = "raw ${d.tpsTrimRaw.hex2()}h")
         }
         Text(
@@ -530,6 +531,22 @@ private fun FaultScreen(ui: Ui, vm: DiagViewModel) {
             "The ECU ignores a single bad reading and logs a fault on the second. Clearing needs the engine stopped and briefly resets the ECU.",
             color = Dim, fontSize = 12.sp,
         )
+        ui.live?.let { d ->
+            val agrees = ui.phoneBaro?.let { m16.core.BaroCheck.agrees(d.baroMmHg, it) }
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("CHECKED AGAINST THE PHONE", color = Dim, fontSize = 12.sp, letterSpacing = 1.sp)
+                    Text(
+                        m16.core.BaroCheck.verdict(d.baroMmHg, ui.phoneBaro, ui.hasPhoneBaro),
+                        fontSize = 14.sp, color = if (agrees == false) Amber else Color.Unspecified,
+                    )
+                    if (agrees == false) Text(
+                        "Compare with the bike standing still. A phone in the airflow reads high.",
+                        color = Dim, fontSize = 12.sp,
+                    )
+                }
+            }
+        }
     }
     if (confirmClear) {
         AlertDialog(
