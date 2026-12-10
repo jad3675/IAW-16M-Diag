@@ -171,4 +171,22 @@ class AppSmokeTest {
         compose.waitForIdle()
         vm.disconnect()
     }
+
+    /** Told of a later release, the app says so once, and stops saying so when asked to. */
+    @Test fun aLaterReleaseIsMentionedUntilSkipped() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = DiagViewModel(app)
+        assertEquals(null, vm.ui.value.update)
+        vm.noteLatest("""{"tag_name":"v${BuildInfo.VERSION}"}""")
+        assertEquals("the same version is not an update", null, vm.ui.value.update)
+        vm.noteLatest("""{"tag_name":"v99.0.1"}""")
+        assertEquals("99.0.1", vm.ui.value.update)
+        // It survives a restart without asking the network again.
+        app.getSharedPreferences("settings", 0).edit().putLong("updateChecked", System.currentTimeMillis()).commit()
+        assertEquals("99.0.1", DiagViewModel(app).also { it.checkForUpdate(now = System.currentTimeMillis()) }.ui.value.update)
+        vm.skipUpdate()
+        assertEquals(null, vm.ui.value.update)
+        assertEquals(null, DiagViewModel(app).also { it.noteLatest("""{"tag_name":"v99.0.1"}""") }.ui.value.update)
+        assertEquals("99.0.2", DiagViewModel(app).also { it.noteLatest("""{"tag_name":"v99.0.2"}""") }.ui.value.update)
+    }
 }

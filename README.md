@@ -230,6 +230,14 @@ To run it locally: `python3 -m http.server --directory docs`. Its arithmetic is 
 Actuator tests only run with the engine stopped, and the ECU resets itself afterwards, so expect
 the fuel pump to prime again when a test ends.
 
+### Updates
+
+Once a day, when it is opened, the app asks GitHub whether a later release exists, and says so in a
+line under the connection bar if there is one. "Get" opens the release page in the browser; the
+app does not download or install anything itself. "Skip" silences that version. The request
+carries nothing about the phone, the bike or the logs, and with no network the app simply does not
+ask.
+
 ## Safety
 
 - Coil tests fire the ignition. Keep hands and fuel vapour away from plugs and leads.

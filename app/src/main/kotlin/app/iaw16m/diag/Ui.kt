@@ -126,6 +126,7 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
         ) { pad ->
             Column(Modifier.fillMaxSize().padding(pad)) {
                 ConnectionBar(ui, vm)
+                ui.update?.let { UpdateBar(it, vm::skipUpdate) }
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {
                         0 -> LiveScreen(ui, vm::toggleHold)
@@ -142,6 +143,16 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
         if (ui.surface) SurfaceScreen(ui) { vm.showSurface(false) }
         ui.compare?.let { CompareScreen(it, vm::closeCompare) }
         if (ui.throttle) ThrottleScreen(ui, vm)
+    }
+}
+
+@Composable
+private fun UpdateBar(version: String, onSkip: () -> Unit) {
+    val uris = androidx.compose.ui.platform.LocalUriHandler.current
+    Row(Modifier.fillMaxWidth().background(Panel).padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Version $version is out", fontSize = 13.sp, modifier = Modifier.weight(1f))
+        TextButton(onClick = { uris.openUri(BuildInfo.LATEST_RELEASE) }) { Text("Get $version") }
+        TextButton(onClick = onSkip) { Text("Skip $version", color = Dim) }
     }
 }
 
@@ -684,7 +695,7 @@ private fun LogScreen(ui: Ui, vm: DiagViewModel, onShare: () -> Unit) {
                 Info("ECU part number", ui.partNo ?: "not read")
                 Info("Wake-up code", ui.wakeCode ?: "not seen")
                 Info("Line echo", when (ui.echo) { true -> "yes (single-wire K-line)"; false -> "no"; null -> "unknown" })
-                Info("App version", BuildInfo.VERSION)
+                Info("App version", BuildInfo.VERSION + (ui.update?.let { ", $it is out" } ?: ""))
                 val uris = androidx.compose.ui.platform.LocalUriHandler.current
                 Row {
                     Text("Source", color = Dim, fontSize = 13.sp, modifier = Modifier.width(130.dp))

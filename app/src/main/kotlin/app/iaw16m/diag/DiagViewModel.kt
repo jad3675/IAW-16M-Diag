@@ -42,6 +42,7 @@ import m16.core.Throttle
 import m16.core.TpsSweep
 import m16.core.TpsSweepResult
 import m16.core.Transport
+import m16.core.Updates
 import m16.core.hex
 import java.io.BufferedWriter
 import java.io.File
@@ -105,6 +106,8 @@ data class Ui(
     /** Index into Throttle.idleTargets: which bike's idle figure the throttle screen checks against. */
     val idleModel: Int = 0,
     val sweep: TpsSweepResult? = null,
+    /** A released version later than this one, when there is one and it has not been waved away. */
+    val update: String? = null,
 )
 
 class DiagViewModel(app: Application) : AndroidViewModel(app) {
@@ -194,6 +197,52 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
             logLines.addLast("${stamp.format(Date())}  $line")
             while (logLines.size > 1500) logLines.removeFirst()
         }
+    }
+
+    /**
+     * Asks GitHub, at most once a day, what the latest release is. The request carries nothing
+     * about the phone, the bike or the logs. No network, no release yet, or an answer that makes
+     * no sense all end the same way: nothing is shown and the next try is tomorrow.
+     */
+    fun checkForUpdate(now: Long = System.currentTimeMillis()) {
+        showUpdate(prefs.getString("updateSeen", null))
+        val last = prefs.getLong("updateChecked", 0L)
+        if (now - last in 0 until Updates.CHECK_EVERY_MS) return
+        Thread({
+            val json = runCatching {
+                val c = java.net.URL(BuildInfo.LATEST_RELEASE_API).openConnection() as java.net.HttpURLConnection
+                try {
+                    c.connectTimeout = 8_000
+                    c.readTimeout = 8_000
+                    c.instanceFollowRedirects = false
+                    c.setRequestProperty("Accept", "application/vnd.github+json")
+                    c.setRequestProperty("User-Agent", "app.iaw16m.diag/${BuildInfo.VERSION}")
+                    if (c.responseCode == 404) "" else if (c.responseCode != 200) null
+                    else c.inputStream.use { String(it.readNBytesCompat(200_000), Charsets.UTF_8) }
+                } finally { c.disconnect() }
+            }.getOrNull() ?: return@Thread          // offline or refused: try again next launch
+            prefs.edit().putLong("updateChecked", now).apply()
+            noteLatest(json)
+        }, "update-check").apply { isDaemon = true }.start()
+    }
+
+    @VisibleForTesting
+    fun noteLatest(json: String) {
+        val newer = Updates.newerIn(json, BuildInfo.VERSION)
+        prefs.edit().apply { if (newer == null) remove("updateSeen") else putString("updateSeen", newer) }.apply()
+        if (newer != null) log("Version $newer has been released: ${BuildInfo.LATEST_RELEASE}")
+        showUpdate(newer)
+    }
+
+    private fun showUpdate(seen: String?) {
+        val show = seen?.takeIf { Updates.isNewer(it, BuildInfo.VERSION) && it != prefs.getString("updateSkipped", null) }
+        _ui.update { it.copy(update = show) }
+    }
+
+    /** Stop mentioning this particular version. A later one will be mentioned again. */
+    fun skipUpdate() {
+        _ui.value.update?.let { prefs.edit().putString("updateSkipped", it).apply() }
+        _ui.update { it.copy(update = null) }
     }
 
     fun logSnapshot(): List<String> = synchronized(logLines) { logLines.toList() }
@@ -752,6 +801,20 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.9.0"
+    const val VERSION = "0.9.1"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
+    const val LATEST_RELEASE = "$REPO/releases/latest"
+    const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"
+}
+
+/** InputStream.readNBytes without needing Android 13. */
+private fun java.io.InputStream.readNBytesCompat(limit: Int): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(8192)
+    while (out.size() < limit) {
+        val n = read(buf, 0, minOf(buf.size, limit - out.size()))
+        if (n < 0) break
+        out.write(buf, 0, n)
+    }
+    return out.toByteArray()
 }

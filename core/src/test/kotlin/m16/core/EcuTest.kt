@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class EcuTest {
@@ -612,5 +613,25 @@ class EcuTest {
         assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227"))
         assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
+    }
+
+    @Test fun aNewerReleaseIsToldFromAnOlderOne() {
+        assertTrue(Updates.isNewer("v0.9.1", "0.9.0"))
+        assertTrue(Updates.isNewer("0.10.0", "0.9.9"))      // numbers, not text: 10 is after 9
+        assertTrue(Updates.isNewer("1.0", "0.9.9"))
+        assertTrue(Updates.isNewer("0.9.0.1", "0.9.0"))
+        assertFalse(Updates.isNewer("v0.9.0", "0.9.0"))
+        assertFalse(Updates.isNewer("0.9", "0.9.0"))
+        assertFalse(Updates.isNewer("0.8.7", "0.9.0"))
+        assertFalse(Updates.isNewer("nightly", "0.9.0"))
+        assertFalse(Updates.isNewer("", "0.9.0"))
+
+        val answer = """{"url":"https://api.github.com/repos/x/y/releases/1","tag_name": "v0.9.1","name":"0.9.1","draft":false}"""
+        assertEquals("0.9.1", Updates.newerIn(answer, "0.9.0"))
+        assertNull(Updates.newerIn(answer, "0.9.1"))
+        assertNull(Updates.newerIn(answer, "0.10.0"))
+        assertNull(Updates.newerIn("""{"message":"Not Found"}""", "0.9.0"))
+        assertNull(Updates.newerIn("<html>captive portal</html>", "0.9.0"))
+        assertNull(Updates.newerIn("""{"tag_name":"v9.9.9\" onclick"}""", "0.9.0"))
     }
 }

@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        vm.checkForUpdate()
         setContent {
             App(vm, onShareLog = ::shareLog, onRecord = ::toggleRecording, onShareFile = ::shareFile,
                 onLoadChip = { chipPicker.launch(arrayOf("*/*")) })
