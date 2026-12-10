@@ -133,9 +133,7 @@ between km/h and °C or mph and °F; the log itself is always metric. The grid
 also turns into a 3D surface of time, injector time or spark advance per cell.
 
 It is a static page in `docs/`. The log is read by your own browser and is not uploaded anywhere;
-the map tiles from OpenStreetMap are the only thing it fetches. To try it without a bike, open
-<https://jad3675.github.io/IAW-16M-Diag/?sample>. That ride is invented by
-`tools/make_sample_log.py`, not measured.
+the map tiles from OpenStreetMap are the only thing it fetches.
 
 It also opens a chip image (a 32K or 64K dump of the ECU's EPROM), the same way and just as
 privately, and then:
@@ -289,7 +287,7 @@ No code from other diagnostic tools is used here.
 The street map uses OpenStreetMap's public tile servers, which are meant for light use. A fork
 with many users should point at its own tile provider.
 
-The sample ride follows the centre line of the Mugello circuit from Tomislav Bacinger's
+The made-up ride the viewer's tests run on (`docs/test/ride-fixture.csv`) follows the centre line of the Mugello circuit from Tomislav Bacinger's
 [f1-circuits](https://github.com/bacinger/f1-circuits) (MIT); everything else in it is invented.
 
 The log viewer carries its own copies of [Leaflet](https://leafletjs.com) (BSD 2-Clause) and the

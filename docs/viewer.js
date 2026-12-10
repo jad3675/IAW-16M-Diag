@@ -80,7 +80,7 @@
   const RAMP_MAP = ['#9cc3ee', '#6fa3df', '#4a84cc', '#2f68b3', '#1c4e95', '#0e3774', '#062552'];
 
   const state = {
-    log: null, name: '', sample: false,
+    log: null, name: '',
     summary: null, cells: null, track: [],
     t0: 0, t1: 1, cursor: 0, pinned: false,
     grid: '916', source: RIDE, gridMode: 0, gridView: 0, mapChannel: 0,
@@ -121,13 +121,13 @@
     $('loaded').hidden = true;
   }
 
-  function open(text, name, sample) {
+  function open(text, name) {
     const log = Log.parse(text);
     if (!log) {
       showError(name + ' is not a 16M Diag log. A log starts with a line of column names that includes time_s and rpm.');
       return;
     }
-    state.log = log; state.name = name; state.sample = !!sample;
+    state.log = log; state.name = name;
     state.summary = Log.summary(log);
     state.track = Log.track(log);
     state.t0 = log.t[0]; state.t1 = log.t[log.n - 1];
@@ -150,7 +150,7 @@
 
   function openFile(file) {
     const reader = new FileReader();
-    reader.onload = () => open(String(reader.result), file.name, false);
+    reader.onload = () => open(String(reader.result), file.name);
     reader.onerror = () => showError('Could not read ' + file.name + '.');
     reader.readAsText(file);
   }
@@ -270,7 +270,6 @@
     $('chipBtn').textContent = state.chip ? 'Open a second chip image' : 'Open a chip image';
     $('fileName').textContent = names.length ? names.join(' with ') : 'No log open';
     $('loaded').classList.toggle('chiponly', !state.log && !!state.chip);
-    $('simNote').hidden = !(state.log && state.sample);
   }
 
   const anyValue = (set, key) => !!set && set[key].some((v) => v === v);
@@ -906,7 +905,7 @@
     const band = state.band === 1 ? 'Cold running only, water below ' + Math.round(U.degC(c.warmFrom)) + ' ' + U.temp + ' (' + c.cold + ' samples). '
       : state.band === 2 ? 'Warm running only, water at ' + Math.round(U.degC(c.warmFrom)) + ' ' + U.temp + ' or more (' + c.warm + ' samples). ' : '';
     if (!top.length) { note.textContent = band + 'Not enough of it in this log to fill a cell.'; return; }
-    note.textContent = band + (state.sample ? 'The sample ride is invented and was not generated from this chip, so the differences below mean nothing. They are here to show the view. ' : '') + (mode.key === 'fuelPct'
+    note.textContent = band + (mode.key === 'fuelPct'
       ? 'The table is in its own units and the log is in milliseconds, so a straight line was fitted through ' + fit.samples +
         (fit.warmOnly ? ' warm' : '') + ' samples: ' + fit.msPerCount.toFixed(4) + ' ms per table count, plus ' + fit.offsetMs.toFixed(2) +
         ' ms.' + (state.chip.scale ? ' The table alone would give ' + (state.chip.scale * 0.002).toFixed(4) + ' ms per count, so everything the ECU puts on top of it comes to a factor of ' +
@@ -1135,11 +1134,6 @@
     readCss();
     $('openBtn').addEventListener('click', () => $('fileInput').click());
     $('fileInput').addEventListener('change', (e) => { if (e.target.files[0]) openFile(e.target.files[0]); e.target.value = ''; });
-    $('sampleBtn').addEventListener('click', () => {
-      fetch('sample-ride.csv').then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.text(); })
-        .then((text) => open(text, 'sample-ride.csv', true))
-        .catch(() => showError('Could not fetch the sample ride. If you opened this page straight from a folder, use Open a log instead.'));
-    });
     window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
     window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
     window.addEventListener('drop', (e) => {
@@ -1187,8 +1181,6 @@
     new ResizeObserver(() => drawAll()).observe(document.body);
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', drawAll);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(drawAll);
-    // ?sample in the address opens the sample ride straight away
-    if (new URLSearchParams(location.search).has('sample')) $('sampleBtn').click();
   }
 
   // exposed so the page can be driven from a test

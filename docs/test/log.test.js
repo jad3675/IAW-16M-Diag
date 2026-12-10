@@ -4,8 +4,8 @@ const fs = require('fs');
 const path = require('path');
 const L = require('../log.js');
 
-const log = L.parse(fs.readFileSync(path.join(__dirname, '..', 'sample-ride.csv'), 'utf8'));
-assert(log && log.n > 5000, 'sample ride should parse');
+const log = L.parse(fs.readFileSync(path.join(__dirname, 'ride-fixture.csv'), 'utf8'));
+assert(log && log.n > 5000, 'fixture ride should parse');
 
 const s = L.summary(log);
 assert(Math.abs(s.rate - 15) < 0.1, 'sample rate ' + s.rate);

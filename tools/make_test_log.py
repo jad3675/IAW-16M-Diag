@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Writes docs/sample-ride.csv: a made-up ride in the app's log format, for trying the viewer.
+"""Writes docs/test/ride-fixture.csv: a made-up ride in the app's log format, for the viewer's tests.
 
 Nothing in it was measured. A simple model of a bike lapping the Mugello circuit produces speed,
 gear, engine speed, throttle, injector time and spark advance that hang together well enough to
 exercise every view. Only the line of the track is real.
 
-    python3 tools/make_sample_log.py
+    python3 tools/make_test_log.py
 """
 import math
 import random
@@ -256,7 +256,7 @@ def main():
         t += dt
         phase_t += dt
 
-    out = Path(__file__).resolve().parent.parent / "docs" / "sample-ride.csv"
+    out = Path(__file__).resolve().parent.parent / "docs" / "test" / "ride-fixture.csv"
     out.write_text("\n".join(rows) + "\n")
     print(f"{out}: {len(rows) - 1} rows, {t:.0f} s, loop {length:.0f} m")
 

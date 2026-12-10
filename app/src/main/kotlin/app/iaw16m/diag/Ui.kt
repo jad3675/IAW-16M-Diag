@@ -3,6 +3,7 @@ package app.iaw16m.diag
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -651,6 +652,13 @@ private fun LogScreen(ui: Ui, vm: DiagViewModel, onShare: () -> Unit) {
                 Info("Wake-up code", ui.wakeCode ?: "not seen")
                 Info("Line echo", when (ui.echo) { true -> "yes (single-wire K-line)"; false -> "no"; null -> "unknown" })
                 Info("App version", BuildInfo.VERSION)
+                val uris = androidx.compose.ui.platform.LocalUriHandler.current
+                Row {
+                    Text("Source", color = Dim, fontSize = 13.sp, modifier = Modifier.width(130.dp))
+                    Text(BuildInfo.REPO.removePrefix("https://"), fontSize = 13.sp, color = Red,
+                        textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
+                        modifier = Modifier.clickable(onClickLabel = "Open the source repository") { uris.openUri(BuildInfo.REPO) })
+                }
             }
         }
         Spacer(Modifier.height(8.dp))
