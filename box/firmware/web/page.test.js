@@ -58,3 +58,23 @@ assert(isNaN(Box.blend(4, NaN, 0.25)));
 assert.strictEqual(Box.fileName(new Date(2026, 11, 11, 8, 5)), '16m_box_20261211_0805.csv');
 assert(Buffer.byteLength(html) < 12000, 'page has grown to ' + Buffer.byteLength(html) + ' bytes');
 console.log('page: ok (' + Buffer.byteLength(html) + ' bytes)');
+
+// ---- the setup page: the same answers as the box's own rules, case by case
+{
+  const page = fs.readFileSync(path.join(__dirname, 'setup.html'), 'utf8');
+  const js = page.slice(page.indexOf('<script>') + 8, page.lastIndexOf('</script>'));
+  const m2 = { exports: {} };
+  new Function('module', js)(m2);
+  const Setup = m2.exports;
+  const { execFileSync } = require('child_process');
+  for (const good of ['482915', '135790', '000001', '907214']) assert.strictEqual(Setup.codeProblem(good, good), '', good);
+  for (const bad of ['', '12345', '1234567', '12a456', '111111', '123456', '654321', '012345', '987654']) assert(Setup.codeProblem(bad, bad), bad);
+  assert(Setup.codeProblem('482915', '482916'), 'a mistyped repeat should be caught');
+  for (const good of ['', 'My 916', 'red_one-2']) assert.strictEqual(Setup.nameProblem(good), '', good);
+  for (const bad of ['<b>', ' x', 'x ', 'waytoolongforanetworkname', 'café']) assert(Setup.nameProblem(bad), bad);
+  assert.strictEqual(Setup.query('482915', 'My 916'), 'code=482915&name=My%20916');
+  assert.strictEqual(Setup.query('482915', ''), 'code=482915');
+  assert(page.includes('16m-'), 'the page should say what the wifi password will be');
+  assert(Buffer.byteLength(page) < 6000);
+  console.log('setup page: ok (' + Buffer.byteLength(page) + ' bytes)');
+}

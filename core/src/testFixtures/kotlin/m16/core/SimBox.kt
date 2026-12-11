@@ -22,6 +22,8 @@ class SimBox(
     private val analog: (() -> Pair<Int?, Int?>)? = null,
     /** Also collect what the wifi page and the AiM logger would be sent. */
     tell: Boolean = false,
+    /** A box straight out of the bag, whose owner has not chosen its code. */
+    notSetUp: Boolean = false,
 ) : BoxChannel, AutoCloseable {
     override val description = "Simulated daughter box"
 
@@ -44,7 +46,7 @@ class SimBox(
 
     init {
         val exe = program() ?: error("box firmware not built: $whyNot")
-        proc = ProcessBuilder(listOfNotNull(exe.path, if (warmBoot) "--boot=warm" else null, if (analog != null) "--analog" else null, if (tell) "--tell" else null))
+        proc = ProcessBuilder(listOfNotNull(exe.path, if (warmBoot) "--boot=warm" else null, if (analog != null) "--analog" else null, if (tell) "--tell" else null, if (notSetUp) "--not-set-up" else null))
             .redirectError(ProcessBuilder.Redirect.INHERIT).start()
         pump = thread(isDaemon = true, name = "box-bridge") {
             try { bridge() } catch (e: java.io.EOFException) { } catch (e: Throwable) { if (!quit) bridgeError = e }

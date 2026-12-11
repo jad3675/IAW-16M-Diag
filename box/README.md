@@ -21,7 +21,7 @@ Bluetooth code have never run.
 | Protocol engine: announcement, handshake, polling, tests, 8E/8F refusal | Tested against `SimEcu` |
 | Wideband: two differential inputs, calibration held in the box | Engine and link tested; the ADC driver has never run |
 | AiM output, `PROT_UART` | Packets tested against AiM's document; never on a logger |
-| Wifi page | Page logic tested in Node, and a log saved from it opens in the viewer; never served from a board |
+| Wifi page and first-run setup | Page logic and the setup rules tested, and a log saved from the page opens in the viewer; never served from a board |
 | App: Box button, session through the box, lambda on the Live tab, in logs and by map cell | Tested through the real firmware built for the desktop; the Bluetooth layer itself has never run |
 | A box on a bench, then on the bike | Not started |
 
@@ -65,9 +65,19 @@ test.
 
 ## Using it
 
-**The app.** Ignition on, tap **Box**. The first time, Android asks for the box's six-digit
-passkey; it is printed on the box's USB log at start-up, so write it on the box when you build it.
-After that the app is the same as on the cable. On the desk the box gives it twice the sample rate.
+**First, once: set it up.** A new box has its wifi on and takes no commands. Join the network
+named `16M Box` and four characters with the password `16m-setup`, and open `http://192.168.4.1/`.
+It shows one page, which asks for a six-digit code and, if you like, a name. Save, and the box
+restarts as yours. That code is its Bluetooth passkey, and its wifi password is `16m-` followed
+by the code. Write it on the box.
+
+Until that is done the default password guards nothing that matters: the box shows readings and
+refuses tests, fault clearing and calibration, over any link. The app says so, and how to fix it,
+instead of asking for a passkey that does not exist yet.
+
+**The app.** Ignition on, tap **Box**. The first time, Android asks for the passkey: the code you
+chose. After that the app is the same as on the cable. On the desk the box gives it twice the
+sample rate.
 
 **Wideband.** On the app's Tests tab, choose the controller on each input: AEM X-Series, Innovate
 at its factory setting, or two points from any other controller's manual. The app sends the choice
@@ -76,12 +86,11 @@ into the log as `lambda_1` and `lambda_2` with the raw volts beside them, and fi
 measured lambda by fuel-map cell. A voltage outside the controller's calibrated span is logged as
 volts with no lambda, since controllers park their output there to say "not ready".
 
-**The wifi page.** A short press of the board's BOOT button turns it on, and the box remembers.
-Join the network named like the box (`16M Box` and four characters) with the password `16m-` and
-the passkey, then open `http://192.168.4.1/`. Live readings, and a Record button whose log saves
-in the app's format. It cannot offer GPS speed or a track: Safari and Chrome give position and
-motion sensors only to pages loaded over HTTPS. Reading only; tests and fault clearing stay in
-the app.
+**The wifi page.** At the same address once the box is set up. Live readings, and a Record button
+whose log saves in the app's format. It cannot offer GPS speed or a track: Safari and Chrome give
+position and motion sensors only to pages loaded over HTTPS. Reading only; tests and fault
+clearing stay in the app. A short press of the board's BOOT button turns the wifi off or on, and
+the box remembers.
 
 **AiM.** In Race Studio set the ECU to manufacturer `AIM`, model `PROT_UART`. The box sends engine
 speed, throttle angle and lambda ten times a second, battery five times, water and air
@@ -89,8 +98,9 @@ temperature twice. Throttle angle comes from the stock sensor characteristic, no
 image. Nothing is sent while the box has no ECU, so the logger shows the channels as lost and
 not frozen.
 
-**BOOT button.** Short press: wifi page on or off. Held five seconds: forget every paired phone
-and make a new passkey.
+**BOOT button.** Short press: wifi page on or off. Held five seconds: forget every paired phone,
+the code and the name, and go back to being a new box. That is also the way back in if the code
+is lost. Press it after the board has started, not while it is powering up.
 
 ## Building and testing
 
@@ -116,7 +126,7 @@ For the ESP32, with [PlatformIO](https://platformio.org):
     pio device monitor      # what the box is doing, in words
 
 Last compiled with platform `espressif32` 9.0.0 (Arduino core 4.0) and NimBLE-Arduino 2.6.0, both
-pinned in `platformio.ini`. The image is 1.25 MB, which needs the `min_spiffs` partition layout
+pinned in `platformio.ini`. The image is 1.26 MB, which needs the `min_spiffs` partition layout
 the project selects.
 
 ## Layout

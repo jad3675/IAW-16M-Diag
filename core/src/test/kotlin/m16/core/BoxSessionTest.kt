@@ -162,6 +162,39 @@ class BoxSessionTest {
         }
     }
 
+    @Test fun aBoxThatHasNotBeenSetUpShowsReadingsAndTakesNoCommands() {
+        assumeTrue(SimBox.program() != null, "box firmware not built: ${SimBox.whyNot}")
+        val sim = stopped()
+        sim.powerOn()
+        val box = SimBox(sim, analog = { 2500 to null }, notSetUp = true)
+        try {
+            val lines = ArrayList<String>()
+            val s = BoxSession(box, { lines += it }, { listOf(WidebandCal.AEM_X, null) })
+            s.connect(8_000, {})
+            assertTrue(lines.any { it.contains("has not been set up") }, lines.toString())
+            assertEquals(false, box.frames.filterIsInstance<BoxFrame.Status>().last().setUp)
+            // reading still works
+            assertEquals(0, s.next().data.rpm)
+            assertEquals("16M.B9 DEMO", s.readPartNumber())
+            assertEquals(1, s.readFaults().stored.size)
+            // a test does not, and says what to do about it
+            val e = assertFailsWith<EcuException> { s.runTest(ActuatorTest.CLEAR_ERRORS, {}, { false }) }
+            assertEquals(BoxLink.HOW_TO_SET_UP, e.message)
+            assertEquals(0x10, sim.savedSensorErr)
+            assertTrue(box.wire.none { it.first == 7812 && it.second == 0xAA }, "test mode must not be asked for")
+            // nor does a calibration: none was sent on connecting, and one sent now is refused
+            assertTrue(box.frames.filterIsInstance<BoxFrame.Calibration>().all { c -> c.channels.all { ch -> ch.all { it == 0 } } })
+            box.send(BoxLink.setCal(0, WidebandCal.AEM_X))
+            val deadline = System.currentTimeMillis() + 3_000
+            while (box.frames.none { it is BoxFrame.Nak && it.command == 0x14 } && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertEquals(BoxNak.NOT_SET_UP, box.frames.filterIsInstance<BoxFrame.Nak>().last { it.command == 0x14 }.reason)
+            assertNotNull(s.next())
+        } finally {
+            assertEquals(0, box.stop())
+            assertNull(box.lineFault())
+        }
+    }
+
     @Test fun readsTheMixtureScrewThroughTheBox() {
         val sim = idling()
         sim.screwPatch = true; sim.screw = 0x60; sim.screwAtKeyOn = 0x60

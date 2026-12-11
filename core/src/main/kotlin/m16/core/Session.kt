@@ -292,7 +292,8 @@ class BoxSession(
         lost = false
         log("Box firmware ${this.status?.firmware}, link version ${this.status?.protocol}" +
             if (this.status?.warmBoot == true) ". It restarted by itself since power-on" else "")
-        sendCalibration()
+        if (this.status?.setUp == false) log("The box has not been set up: it shows readings and takes no tests or settings")
+        else sendCalibration()
         status("Connected")
     }
 
@@ -379,6 +380,7 @@ class BoxSession(
                     BoxNak.NOT_ALLOWED -> "The box does not run test ${test.code.hex2()}h"
                     BoxNak.NO_ECU -> "The box has no contact with the ECU"
                     BoxNak.BUSY -> "The box is busy with another test"
+                    BoxNak.NOT_SET_UP -> BoxLink.HOW_TO_SET_UP
                     else -> "The box refused the test"
                 })
             }

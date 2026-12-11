@@ -16,6 +16,7 @@ import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
 import m16.core.BoxChannel
+import m16.core.BoxFrame
 import m16.core.BoxLink
 import m16.core.EcuException
 import m16.core.LinkLostException
@@ -105,9 +106,18 @@ class BleBoxChannel private constructor(
             if (System.nanoTime() > deadline) throw EcuException("The box was found but did not answer")
         }
         gone?.let { throw EcuException(it) }
-        // Commands need a paired link. The first time, Android asks for the passkey on the box.
+        // The box says how it is every two seconds, to anyone. A box whose owner has not chosen its
+        // code yet has nothing to pair with, so say that instead of asking for a passkey.
+        val heard = System.nanoTime() + 3_500_000_000L
+        var said: BoxFrame.Status? = null
+        while (said == null && System.nanoTime() < heard && !cancelled()) {
+            said = rx.mapNotNull { BoxLink.parse(it) as? BoxFrame.Status }.lastOrNull()
+            if (said == null) Thread.sleep(100)
+        }
+        if (said?.setUp == false) throw EcuException(BoxLink.HOW_TO_SET_UP)
+        // Commands need a paired link. The first time, Android asks for the box's code.
         if (device.bondState != BluetoothDevice.BOND_BONDED) {
-            status("Pair with the box: enter the six-digit passkey written on it")
+            status("Pair with the box: enter the six-digit code you chose for it")
             device.createBond()
             val until = System.nanoTime() + 90_000_000_000L
             var started = false
@@ -116,7 +126,8 @@ class BleBoxChannel private constructor(
                 gone?.let { throw EcuException(it) }
                 if (device.bondState == BluetoothDevice.BOND_BONDING) started = true
                 if (started && device.bondState == BluetoothDevice.BOND_NONE)
-                    throw EcuException("Pairing with the box was not completed. Its passkey is printed on its USB log at start-up.")
+                    throw EcuException("Pairing with the box was not completed. The passkey is the six-digit code chosen on the box's setup page. " +
+                        "If it is lost, hold the box's BOOT button for five seconds and set it up again.")
                 if (System.nanoTime() > until) throw EcuException("Pairing with the box timed out")
                 Thread.sleep(200)
             }

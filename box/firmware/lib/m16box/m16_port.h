@@ -24,6 +24,11 @@ struct Link {
     virtual void send(const uint8_t* frame, uint8_t len) = 0;
     virtual uint8_t poll(uint8_t* frame, uint8_t cap) = 0;   // a waiting command, or 0
     virtual uint8_t dropped() { return 0; }                  // frames dropped since the last call
+    /**
+     * False until the owner has chosen the box's code. Until then the box reads and shows, and
+     * refuses anything that changes the ECU or itself: tests, fault clearing, calibration.
+     */
+    virtual bool setUp() { return true; }
     /** The latest readings in one piece, for outputs that want values and not frames (wifi page, AiM). */
     virtual void latest(const Snapshot&) {}
     virtual ~Link() {}

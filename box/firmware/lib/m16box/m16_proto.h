@@ -67,6 +67,7 @@ enum class State : uint8_t {
 
 namespace status_flag {
 constexpr uint8_t WAKE_SEEN = 0x01, WAKE_CHECKSUM_BAD = 0x02, HEARS_ITSELF = 0x04, WARM_BOOT = 0x08;
+constexpr uint8_t NOT_SET_UP = 0x10;   // the owner has not chosen the box's code yet: it takes no commands
 }
 
 namespace sample_flag {
@@ -81,6 +82,6 @@ enum class TestPhase : uint8_t {
     EngineTurning = 8,  // the box did not ask: the ECU ignores test mode while the engine turns
 };
 
-enum class NakReason : uint8_t { NotAllowed = 1, Busy = 2, NoEcu = 3, Malformed = 4 };
+enum class NakReason : uint8_t { NotAllowed = 1, Busy = 2, NoEcu = 3, Malformed = 4, NotSetUp = 5 };
 
 }  // namespace m16

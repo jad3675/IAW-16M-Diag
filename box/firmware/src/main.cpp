@@ -4,7 +4,11 @@
 //   I2C      ->  ADS1115  <-  two wideband controllers' 0 to 5 V outputs (logged, never sent to the ECU)
 //   UART1    ->  RS-232 driver  ->  AiM logger, in AiM's PROT_UART format
 //   Bluetooth LE  <->  the 16M Diag app
-//   Wifi access point with one web page, for a phone with no app. Off until the BOOT button is pressed.
+//   Wifi access point with one web page, for a phone with no app.
+//
+// A new box takes no commands. Its owner joins its wifi with the default password, is shown a setup
+// page, and chooses a six-digit code. That code is then the Bluetooth passkey, and the wifi
+// password is "16m-" and the code. Holding BOOT for five seconds puts the box back as new.
 //
 // The ECU conversation runs in its own task on the second core and never waits for anything else:
 // frames for the phone and readings for the page go through queues and are dropped, and counted,
@@ -22,14 +26,17 @@
 
 #include "m16_aim.h"
 #include "m16_box.h"
+#include "m16_setup.h"
 #include "m16_text.h"
 
 extern const char pageStart[] asm("_binary_web_index_html_start");
 extern const char pageEnd[] asm("_binary_web_index_html_end");
+extern const char setupStart[] asm("_binary_web_setup_html_start");
+extern const char setupEnd[] asm("_binary_web_setup_html_end");
 
 namespace {
 
-constexpr uint8_t FW_MAJOR = 0, FW_MINOR = 2;
+constexpr uint8_t FW_MAJOR = 0, FW_MINOR = 3;
 
 // ---- pins (ESP32-DevKitC, WROOM-32E)
 constexpr int PIN_K_TX = 17;      // to L9637D pin 4 (TX)
@@ -56,6 +63,8 @@ volatile uint8_t droppedFrames = 0;
 volatile bool phoneConnected = false;
 volatile bool pageWatched = false;
 volatile bool wifiOn = false;
+bool configured = false;          // the owner has chosen the code. Fixed for the life of a boot: setup ends in a restart.
+uint32_t boxCode = 0;
 volatile m16::State shownState = m16::State::Boot;
 NimBLECharacteristic* stream = nullptr;
 char boxName[20];
@@ -209,6 +218,7 @@ struct PhoneLink : m16::Link {
         droppedFrames = 0;
         return d;
     }
+    bool setUp() override { return configured; }
     void latest(const m16::Snapshot& s) override {
         portENTER_CRITICAL(&latestLock);
         latestSnapshot = s;
@@ -256,26 +266,14 @@ CalStore calStore;
 ServerEvents serverEvents;
 CommandEvents commandEvents;
 
-/** Six digits, made once and kept. Printed at start-up: write it on the box. */
-uint32_t passkey(bool renew) {
-    Preferences prefs;
-    prefs.begin("m16box", false);
-    uint32_t key = renew ? 0 : prefs.getUInt("passkey", 0);
-    if (key < 100000 || key > 999999) {
-        key = 100000 + esp_random() % 900000;
-        prefs.putUInt("passkey", key);
-    }
-    prefs.end();
-    return key;
-}
-
 void startBluetooth() {
     NimBLEDevice::init(boxName);
     // Reading the stream is open to anyone in range. Commands (variable reads, actuator tests,
     // clearing faults, calibration) need a phone that has paired with the passkey.
     NimBLEDevice::setSecurityAuth(true, true, true);
     NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
-    NimBLEDevice::setSecurityPasskey(passkey(false));
+    // Before setup there is no code to pair with, so the passkey is a number nobody is told.
+    NimBLEDevice::setSecurityPasskey(configured ? boxCode : 100000 + esp_random() % 900000);
 
     NimBLEServer* server = NimBLEDevice::createServer();
     server->setCallbacks(&serverEvents);
@@ -291,7 +289,7 @@ void startBluetooth() {
     adv->enableScanResponse(true);
     adv->setName(boxName);
     adv->start();
-    Serial.printf("Bluetooth name \"%s\", pairing passkey %06u\n", boxName, unsigned(passkey(false)));
+    Serial.printf("Bluetooth name \"%s\"\n", boxName);
 }
 
 const char* stateWords(m16::State s) {
@@ -373,11 +371,48 @@ void aimTask(void*) {
 
 // ----------------------------------------------------------- the wifi page
 
-void sendPage(WiFiClient& c) {
-    size_t len = size_t(pageEnd - pageStart);
-    while (len > 0 && pageStart[len - 1] == 0) len--;       // the embedding adds a terminator
+void sendHtml(WiFiClient& c, const char* start, const char* end) {
+    size_t len = size_t(end - start);
+    while (len > 0 && start[len - 1] == 0) len--;           // the embedding adds a terminator
     c.printf("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %u\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n", unsigned(len));
-    c.write(reinterpret_cast<const uint8_t*>(pageStart), len);
+    c.write(reinterpret_cast<const uint8_t*>(start), len);
+}
+
+void sendText(WiFiClient& c, const char* status, const String& body) {
+    c.printf("HTTP/1.1 %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %u\r\nConnection: close\r\n\r\n", status, unsigned(body.length()));
+    c.print(body);
+}
+
+const char* PAGE_HEAD = "<!doctype html><meta name=viewport content='width=device-width, initial-scale=1'>"
+                        "<body style='font:17px sans-serif;background:#14161a;color:#e8e6e1;padding:16px;line-height:1.5'>";
+
+/** "GET /setup?code=482915&name=My%20916 HTTP/1.1": the owner's choice from the setup page. */
+void handleSetup(WiFiClient& c, const String& request) {
+    if (configured) {
+        sendText(c, "403 Forbidden", String(PAGE_HEAD) + "This box is already set up. To start again, hold its BOOT button for five seconds.");
+        return;
+    }
+    int q = request.indexOf('?'), end = request.indexOf(' ', q);
+    char code[7], name[m16::setup::NAME_LIMIT + 1];
+    if (q < 0 || end < 0 || !m16::setup::parse(request.substring(q + 1, end).c_str(), code, name)) {
+        sendText(c, "400 Bad Request", String(PAGE_HEAD) + "That code or name will not do. <a href='/' style='color:#8ab4f8'>Back</a>");
+        return;
+    }
+    Preferences prefs;
+    prefs.begin("m16box", false);
+    prefs.putUInt("passkey", uint32_t(atol(code)));
+    prefs.putString("name", name);
+    prefs.putBool("wifi", true);
+    prefs.putBool("setup", true);
+    prefs.end();
+    String shown = name[0] ? String(name) : String(boxName);
+    sendText(c, "200 OK", String(PAGE_HEAD) + "<h2>Saved</h2>The box is restarting. Join the network <b>" + shown + "</b> with the password <b>16m-" +
+                              code + "</b>, then open this address again.<p>In the 16M Diag app, tap Box and give <b>" + code + "</b> when it asks for the passkey.");
+    c.flush();
+    c.stop();
+    Serial.println("Set up by its owner. Restarting.");
+    delay(1500);
+    ESP.restart();
 }
 
 void webTask(void*) {
@@ -401,12 +436,14 @@ void webTask(void*) {
         }
         if (!listening) {
             char password[16];
-            snprintf(password, sizeof password, "16m-%06u", unsigned(passkey(false)));
+            if (configured) snprintf(password, sizeof password, "16m-%06u", unsigned(boxCode));
+            else snprintf(password, sizeof password, "%s", m16::setup::DEFAULT_WIFI_PASSWORD);
             WiFi.mode(WIFI_AP);
             WiFi.softAP(boxName, password);
             server.begin();
             listening = true;
-            Serial.printf("Wifi page on: join \"%s\" with password %s and open http://%s/\n", boxName, password, WiFi.softAPIP().toString().c_str());
+            if (configured) Serial.printf("Wifi page on: join \"%s\" (password 16m- and your code) and open http://%s/\n", boxName, WiFi.softAPIP().toString().c_str());
+            else Serial.printf("NOT SET UP. Join \"%s\" with password %s and open http://%s/ to choose this box's code.\n", boxName, password, WiFi.softAPIP().toString().c_str());
         }
 
         WiFiClient c = server.accept();
@@ -419,8 +456,11 @@ void webTask(void*) {
                 watchers[slot].stop();                       // a third viewer takes the second one's place
                 watchers[slot] = c;
                 lastStatus = 0;
+            } else if (request.startsWith("GET /setup?")) {
+                handleSetup(c, request);
+                c.stop();
             } else if (request.startsWith("GET / ")) {
-                sendPage(c);
+                if (configured) sendHtml(c, pageStart, pageEnd); else sendHtml(c, setupStart, setupEnd);
                 c.stop();
             } else {
                 c.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -478,8 +518,13 @@ void setup() {
     snprintf(boxName, sizeof boxName, "16M Box %02X%02X", mac[4], mac[5]);
     Preferences prefs;
     prefs.begin("m16box", true);
-    wifiOn = prefs.getBool("wifi", false);
+    boxCode = prefs.getUInt("passkey", 0);
+    configured = prefs.getBool("setup", false) && boxCode >= 1 && boxCode <= 999999;
+    String named = prefs.getString("name", "");
+    // A new box has its wifi on, because that is the only way in to set it up.
+    wifiOn = !configured || prefs.getBool("wifi", true);
     prefs.end();
+    if (configured && named.length() > 0 && m16::setup::validName(named.c_str())) snprintf(boxName, sizeof boxName, "%s", named.c_str());
 
     startBluetooth();
     xTaskCreatePinnedToCore(phoneTask, "phone", 4096, nullptr, 2, nullptr, 0);
@@ -487,6 +532,7 @@ void setup() {
     xTaskCreatePinnedToCore(aimTask, "aim", 3072, nullptr, 4, nullptr, 0);
     xTaskCreatePinnedToCore(webTask, "web", 6144, nullptr, 1, nullptr, 0);
     if (!wifiOn) Serial.println("Wifi page off. A short press of BOOT turns it on.");
+    if (!configured) Serial.println("This box has not been set up, so it will not run tests, clear faults or take settings.");
 }
 
 void loop() {
@@ -501,18 +547,22 @@ void loop() {
     digitalWrite(PIN_LED, on);
 
     // BOOT: a short press turns the wifi page on or off, and the choice is kept. Held for five
-    // seconds it forgets every paired phone and makes a new passkey.
+    // seconds it forgets every paired phone, the code and the name: the box is as new.
     static uint32_t heldSince = 0;
     if (digitalRead(PIN_BUTTON) == LOW) {
         if (heldSince == 0) heldSince = now | 1;
         if (now - heldSince > 5000) {
             NimBLEDevice::deleteAllBonds();
-            Serial.printf("Paired phones forgotten. New passkey %06u. Restarting.\n", unsigned(passkey(true)));
+            Preferences prefs;
+            prefs.begin("m16box", false);
+            prefs.remove("setup"); prefs.remove("passkey"); prefs.remove("name"); prefs.remove("wifi");
+            prefs.end();
+            Serial.println("Paired phones, code and name forgotten. Restarting as a new box.");
             delay(200);
             ESP.restart();
         }
     } else if (heldSince != 0) {
-        if (now - heldSince > 50 && now - heldSince < 1500) {
+        if (now - heldSince > 50 && now - heldSince < 1500 && configured) {      // a new box keeps its wifi on
             wifiOn = !wifiOn;
             Preferences prefs;
             prefs.begin("m16box", false);

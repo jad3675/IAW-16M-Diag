@@ -3,7 +3,7 @@
 //   m16box-host --selftest          checks the line guard and fuzzes the engine against a small
 //                                   built-in ECU in simulated time. No other program needed.
 //   m16box-host --scale             prints the scaling tables, for checking against the app's.
-//   m16box-host [--boot=warm] [--analog] [--tell]
+//   m16box-host [--boot=warm] [--analog] [--tell] [--not-set-up]
 //                                   runs the engine in real time with its serial port and its
 //                                   Bluetooth link carried over stdin/stdout, so that the Kotlin
 //                                   tests can put the repo's simulated ECU on the other end.
@@ -25,6 +25,7 @@
 
 #include "m16_aim.h"
 #include "m16_box.h"
+#include "m16_setup.h"
 #include "m16_text.h"
 
 using namespace m16;
@@ -70,6 +71,8 @@ struct PipePort : Port {
 
 struct PipeLink : Link {
     bool quit = false;
+    bool locked = false;            // as a box whose owner has not chosen its code yet
+    bool setUp() override { return !locked; }
     void send(const uint8_t* f, uint8_t len) override { uint8_t m[2] = {'N', len}; out(m, 2); out(f, len); }
     uint8_t poll(uint8_t* f, uint8_t cap) override {
         uint8_t m = 'Q';
@@ -122,11 +125,12 @@ struct TellingLink : PipeLink {
     }
 };
 
-int bridge(Box::BootKind boot, bool analog, bool tell) {
+int bridge(Box::BootKind boot, bool analog, bool tell, bool locked) {
     PipePort port;
     PipeLink plain;
     TellingLink telling;
     PipeLink& link = tell ? static_cast<PipeLink&>(telling) : plain;
+    link.locked = locked;
     PipeAnalog wideband;
     MemoryStore store;
     Box box(port, link, boot, 0, 2, analog ? &wideband : nullptr, &store);
@@ -346,7 +350,56 @@ int selftest() {
         CHECK(len && !std::strcmp(line, "12.345,1000,100,16.9,2.300,16.0,80,23,760,13.87,06,1.024,,2.500,"), "page line: %s", line);
     }
 
-    // 3. the engine against the built-in ECU, with a phone sending anything it likes
+    // 3. what the setup page may send
+    {
+        char code[7], name[setup::NAME_LIMIT + 1];
+        CHECK(setup::parse("code=482915&name=My+916", code, name) && !std::strcmp(code, "482915") && !std::strcmp(name, "My 916"), "plain setup");
+        CHECK(setup::parse("name=Red%20one&code=907214", code, name) && !std::strcmp(name, "Red one"), "fields in either order, percent-encoded");
+        CHECK(setup::parse("code=482915", code, name) && name[0] == 0, "the name is optional");
+        const char* bad[] = {"", "code=", "code=12345", "code=1234567", "code=12a456", "code=111111", "code=123456", "code=654321",
+                             "name=x", "code=482915&name=%3Cscript%3E", "code=482915&name=waytoolongforanetworknameXX", "code=482915&name=+x",
+                             "code=482915&name=a%2", "code=482915&name=a%zz", "xcode=482915"};
+        for (const char* q : bad) CHECK(!setup::parse(q, code, name), "setup accepted \"%s\"", q);
+        CHECK(setup::validCode("135790") && setup::validCode("000001") && !setup::validCode("012345") && !setup::validCode("987654"), "codes");
+        CHECK(strlen(setup::DEFAULT_WIFI_PASSWORD) >= 8, "the default wifi password is too short for WPA2");
+    }
+    // and a box that has not been set up takes no test and no calibration, even from a phone that asks properly
+    {
+        struct Locked : Link {
+            std::deque<std::vector<uint8_t>> in;
+            int notSetUp = 0, tests = 0, cals = 0, flagged = 0, samples = 0;
+            bool setUp() override { return false; }
+            void send(const uint8_t* f, uint8_t) override {
+                if (f[0] == frame::NAK && f[3] == uint8_t(NakReason::NotSetUp)) notSetUp++;
+                if (f[0] == frame::TEST) tests++;
+                if (f[0] == frame::CAL && (f[1] | f[2])) cals++;
+                if (f[0] == frame::STATUS && (f[2] & status_flag::NOT_SET_UP)) flagged++;
+                if (f[0] == frame::SAMPLE) samples++;
+            }
+            uint8_t poll(uint8_t* f, uint8_t) override {
+                if (in.empty()) return 0;
+                std::memcpy(f, in.front().data(), in.front().size());
+                uint8_t n = uint8_t(in.front().size());
+                in.pop_front();
+                return n;
+            }
+        } link;
+        FakeEcu ecu;
+        Box box(ecu, link, Box::BootKind::PowerOn, 0, 3);
+        for (int i = 0; i < 200 && !box.connected(); i++) box.step();
+        link.in.push_back({frame::RUN_TEST, 0x84});
+        link.in.push_back({frame::RUN_TEST, 0x80});
+        link.in.push_back({frame::SET_CAL, 0, 0xF4, 0x01, 0x44, 0x02, 0x94, 0x11, 0xCC, 0x04});
+        link.in.push_back({frame::READ_VARS, 9, 0x0A});
+        for (int i = 0; i < 50; i++) box.step();
+        CHECK(link.notSetUp == 3 && link.tests == 0 && link.cals == 0, "a box not set up: %d refusals, %d tests, %d calibrations", link.notSetUp, link.tests, link.cals);
+        CHECK(link.flagged > 0 && link.samples > 40, "it should still say so and still send samples (%d, %d)", link.flagged, link.samples);
+        bool sawAA = false;
+        for (auto& w : ecu.wire) if (w.first == Baud::Diag7812 && w.second == 0xAA) sawAA = true;
+        CHECK(!sawAA && ecu.testsRun == 0, "test mode was asked for by a box that is not set up");
+    }
+
+    // 4. the engine against the built-in ECU, with a phone sending anything it likes
     FakeEcu ecu;
     FuzzLink link;
     Box box(ecu, link, Box::BootKind::PowerOn, 0, 1);
@@ -382,17 +435,18 @@ int selftest() {
 
 int main(int argc, char** argv) {
     Box::BootKind boot = Box::BootKind::PowerOn;
-    bool analog = false, tell = false;
+    bool analog = false, tell = false, locked = false;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--selftest")) return selftest();
         if (!std::strcmp(argv[i], "--scale")) return dumpScale();
         if (!std::strcmp(argv[i], "--boot=warm")) boot = Box::BootKind::Warm;
         if (!std::strcmp(argv[i], "--analog")) analog = true;       // wideband voltages come from the other end of the pipe
         if (!std::strcmp(argv[i], "--tell")) tell = true;           // also send the wifi page's line and the AiM packets
+        if (!std::strcmp(argv[i], "--not-set-up")) locked = true;   // a box straight out of the bag
     }
 #ifdef _WIN32
     _setmode(0, _O_BINARY);
     _setmode(1, _O_BINARY);
 #endif
-    return bridge(boot, analog, tell);
+    return bridge(boot, analog, tell, locked);
 }

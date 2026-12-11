@@ -369,6 +369,7 @@ void Box::serviceCommand() {
         case frame::RUN_TEST:
             if (len != 2) sendNak(cmd[0], 0, NakReason::Malformed);
             else if (!LineGuard::isTest(cmd[1])) sendNak(cmd[0], cmd[1], NakReason::NotAllowed);
+            else if (!link_.setUp()) sendNak(cmd[0], cmd[1], NakReason::NotSetUp);
             else runTest(cmd[1]);
             break;
         case frame::CANCEL_TEST:
@@ -389,7 +390,7 @@ void Box::serviceIdle() {
         case frame::READ_VARS: sendNak(cmd[0], len > 1 ? cmd[1] : 0, NakReason::NoEcu); break;
         case frame::RUN_TEST:
             sendNak(cmd[0], len > 1 ? cmd[1] : 0,
-                    len == 2 && !LineGuard::isTest(cmd[1]) ? NakReason::NotAllowed : NakReason::NoEcu);
+                    len == 2 && !LineGuard::isTest(cmd[1]) ? NakReason::NotAllowed : !link_.setUp() ? NakReason::NotSetUp : NakReason::NoEcu);
             break;
         case frame::CANCEL_TEST: break;
         default: sendNak(cmd[0], 0, NakReason::Malformed);
@@ -521,7 +522,8 @@ void Box::sendStatus() {
     f[0] = frame::STATUS;
     f[1] = uint8_t(state_);
     f[2] = uint8_t((wakeSeen_ ? status_flag::WAKE_SEEN : 0) | (wakeChecksumBad_ ? status_flag::WAKE_CHECKSUM_BAD : 0) |
-                   (hearsItself_ ? status_flag::HEARS_ITSELF : 0) | (boot_ == BootKind::Warm ? status_flag::WARM_BOOT : 0));
+                   (hearsItself_ ? status_flag::HEARS_ITSELF : 0) | (boot_ == BootKind::Warm ? status_flag::WARM_BOOT : 0) |
+                   (link_.setUp() ? 0 : status_flag::NOT_SET_UP));
     f[3] = frame::PROTOCOL_VERSION;
     f[4] = fwMajor_;
     f[5] = fwMinor_;
@@ -578,6 +580,10 @@ void Box::sendCal() {
 void Box::setCal(const uint8_t* cmd, uint8_t len) {
     if (len != 10 || cmd[1] > 1) {
         sendNak(cmd[0], len > 1 ? cmd[1] : 0, NakReason::Malformed);
+        return;
+    }
+    if (!link_.setUp()) {
+        sendNak(cmd[0], cmd[1], NakReason::NotSetUp);
         return;
     }
     Cal& c = cal_[cmd[1]];

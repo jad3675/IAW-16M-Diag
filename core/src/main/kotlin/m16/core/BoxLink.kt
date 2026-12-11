@@ -22,6 +22,10 @@ object BoxLink {
     /** Tag on the values the box sends by itself each time it finds the ECU. */
     const val TAG_SWEEP = 0
 
+    /** What to tell someone whose box has not been set up. */
+    const val HOW_TO_SET_UP = "This box has not been set up yet. Join its wifi network (password 16m-setup), " +
+        "open http://192.168.4.1 in a browser and choose its code. Then tap Box again."
+
     private const val SAMPLE = 0x01
     private const val STATUS = 0x02
     private const val VARS = 0x03
@@ -77,7 +81,7 @@ object BoxLink {
             STATUS -> if (f.size < 15) null else BoxFrame.Status(
                 state = BoxState.entries.firstOrNull { it.code == u8(1) } ?: BoxState.UNKNOWN,
                 wakeSeen = u8(2) and 0x01 != 0, wakeChecksumBad = u8(2) and 0x02 != 0,
-                hearsItself = u8(2) and 0x04 != 0, warmBoot = u8(2) and 0x08 != 0,
+                hearsItself = u8(2) and 0x04 != 0, warmBoot = u8(2) and 0x08 != 0, setUp = u8(2) and 0x10 == 0,
                 protocol = u8(3), firmware = "${u8(4)}.${u8(5)}",
                 wakeCode = if (u8(2) and 0x01 != 0) (6..11).map { u8(it) } else null,
                 connects = u8(12), uptimeS = u16(13),
@@ -125,7 +129,7 @@ enum class BoxTestPhase(val code: Int) {
     UNKNOWN(-1),
 }
 
-enum class BoxNak(val code: Int) { NOT_ALLOWED(1), BUSY(2), NO_ECU(3), MALFORMED(4), UNKNOWN(-1) }
+enum class BoxNak(val code: Int) { NOT_ALLOWED(1), BUSY(2), NO_ECU(3), MALFORMED(4), NOT_SET_UP(5), UNKNOWN(-1) }
 
 sealed class BoxFrame {
     /**
@@ -142,6 +146,8 @@ sealed class BoxFrame {
         val state: BoxState, val wakeSeen: Boolean, val wakeChecksumBad: Boolean, val hearsItself: Boolean,
         val warmBoot: Boolean, val protocol: Int, val firmware: String, val wakeCode: List<Int>?,
         val connects: Int, val uptimeS: Int,
+        /** False for a box whose owner has not chosen its code yet. It shows readings and takes no commands. */
+        val setUp: Boolean = true,
     ) : BoxFrame()
 
     /** Request code and raw reply, in the order asked. [more] means the rest follows in another frame. */

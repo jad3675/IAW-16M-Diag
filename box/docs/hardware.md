@@ -162,9 +162,9 @@ Nothing on this half of the board connects to the ECU.
 
 1. Supply only: F1, D2, D1, C1, C2, U2. Feed it 12 V and check 5 V at U2 pin 3 before anything
    else is connected. Reverse the feed once on purpose and watch the fuse go.
-2. Add the DevKitC. Flash it over USB. The log prints the Bluetooth name and pairing passkey:
-   write the passkey on the box. It will also report `LINE FAULT`, which is correct at this step,
-   since there is no line driver yet.
+2. Add the DevKitC. Flash it over USB. The log says `NOT SET UP` and how to reach the setup page:
+   join its wifi, choose the box's code, and write the code on the box. It will also report
+   `LINE FAULT`, which is correct at this step, since there is no line driver yet.
 3. Add U1 on its adapter, R1, C3, C4. With 12 V on and nothing on K, pin 6 should sit near V12P.
    The log should now alternate between "handshake" and "listening for the ECU", and the LED
    blink slowly. `LINE FAULT` and a fast blink now mean the box cannot hear its own bytes: U1's

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up your 16M Box</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px -apple-system, Helvetica, Arial, sans-serif; background: #14161a; color: #e8e6e1; max-width: 460px; }
+  h1 { font-size: 20px; }
+  label { display: block; margin-top: 14px; font-size: 14px; color: #9aa0a6; }
+  input { width: 100%; box-sizing: border-box; font: inherit; font-size: 20px; padding: 10px; margin-top: 4px; border-radius: 8px; border: 1px solid #444; background: #1e2127; color: inherit; }
+  button { font: inherit; margin-top: 18px; padding: 12px 18px; border-radius: 8px; border: 0; background: #2f6fde; color: #fff; }
+  p { line-height: 1.45; }
+  #why { color: #f0b429; min-height: 1.4em; }
+  small { color: #9aa0a6; }
+</style>
+</head>
+<body>
+<h1>Set up your 16M Box</h1>
+<p>Choose a six-digit code. It becomes this box's Bluetooth passkey, and its wifi password is
+<b>16m-</b> followed by the code. Until you choose one the box shows readings and will not run
+tests, clear faults or take any setting.</p>
+<form id="f">
+  <label>Code, six digits<input id="code" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+  <label>The same code again<input id="again" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+  <label>A name for the box, if you want one<input id="name" maxlength="20" autocomplete="off"></label>
+  <p id="why"></p>
+  <button type="submit">Save and restart the box</button>
+</form>
+<p><small>Write the code on the box. If it is ever lost, hold the board's BOOT button for five
+seconds and the box comes back to this page.</small></p>
+<script>
+// The same rules the box applies (m16_setup.h). Checked here first so the answer is immediate.
+var Setup = (function () {
+  'use strict';
+  /** Why a code will not do, or '' if it will. */
+  function codeProblem(code, again) {
+    if (!/^\d{6}$/.test(code)) return 'The code is six digits.';
+    var same = true, up = true, down = true;
+    for (var i = 1; i < 6; i++) {
+      var d = code.charCodeAt(i) - code.charCodeAt(i - 1);
+      if (code[i] !== code[0]) same = false;
+      if (d !== 1) up = false;
+      if (d !== -1) down = false;
+    }
+    if (same || up || down) return 'Not six of the same digit, and not a run like 123456.';
+    if (again !== undefined && again !== code) return 'The two codes are not the same.';
+    return '';
+  }
+  function nameProblem(name) {
+    if (name.length > 20) return 'The name is twenty characters at most.';
+    if (!/^[A-Za-z0-9 _-]*$/.test(name)) return 'The name can have letters, digits, spaces, dashes and underscores.';
+    if (name !== name.trim()) return 'The name cannot start or end with a space.';
+    return '';
+  }
+  function query(code, name) { return 'code=' + code + (name ? '&name=' + encodeURIComponent(name) : ''); }
+  return { codeProblem: codeProblem, nameProblem: nameProblem, query: query };
+})();
+
+if (typeof document !== 'undefined') document.getElementById('f').onsubmit = function (e) {
+  e.preventDefault();
+  var code = document.getElementById('code').value, again = document.getElementById('again').value;
+  var name = document.getElementById('name').value;
+  var why = Setup.codeProblem(code, again) || Setup.nameProblem(name);
+  document.getElementById('why').textContent = why;
+  if (!why) location.href = '/setup?' + Setup.query(code, name);
+};
+if (typeof module !== 'undefined') module.exports = Setup;
+</script>
+</body>
+</html>

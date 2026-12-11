@@ -15,9 +15,10 @@ Version 1. The box's end is `box/firmware/lib/m16box/m16_proto.h`; the phone's e
 - **Multi-byte values are little-endian.**
 - **Reading is open, commanding is not.** Anyone in range can subscribe to the stream and watch
   engine speed. Writing a command (which includes running the fuel pump and firing the coils)
-  or setting a calibration, needs a phone paired with the box's six-digit passkey. The box makes the passkey on first boot,
-  keeps it, and prints it on its USB log. Holding the BOOT button for five seconds forgets all
-  paired phones and makes a new one.
+  or setting a calibration needs a phone paired with the box's six-digit passkey. The passkey is
+  the code the owner chose on the box's setup page. A box that has not been set up says so in
+  STATUS, cannot be paired with, and answers tests and calibration with NAK "not set up". Holding
+  the BOOT button for five seconds forgets all paired phones and the code.
 - The box asks for a 15 to 30 ms connection interval. The phone decides. On Android,
   `requestConnectionPriority(CONNECTION_PRIORITY_HIGH)` gets the short end.
 
@@ -56,7 +57,7 @@ Sent on every change of state, every two seconds otherwise, and in answer to HEL
 |---|---|---|
 | 0 | 1 | `02` |
 | 1 | 1 | State: 0 starting, 1 listening for the announcement, 2 handshake, 3 polling, 4 test, 5 ECU lost, 6 line fault |
-| 2 | 1 | Flags: bit 0 announcement heard, bit 1 its checksum was wrong, bit 2 the box hears its own bytes, bit 3 the box restarted by itself (not a power-up) |
+| 2 | 1 | Flags: bit 0 announcement heard, bit 1 its checksum was wrong, bit 2 the box hears its own bytes, bit 3 the box restarted by itself (not a power-up), bit 4 the box has not been set up |
 | 3 | 1 | Link version (1) |
 | 4 | 2 | Firmware version, major then minor |
 | 6 | 6 | The announcement, if heard |
@@ -130,7 +131,7 @@ wifi page and the AiM stream; lambda is only given between the two voltages, wit
 | 0 | 1 | `06` |
 | 1 | 1 | The command refused |
 | 2 | 1 | Its tag or test code |
-| 3 | 1 | 1 not allowed, 2 busy with a test, 3 no ECU, 4 malformed |
+| 3 | 1 | 1 not allowed, 2 busy with a test, 3 no ECU, 4 malformed, 5 the box has not been set up |
 
 ## Phone to box
 
