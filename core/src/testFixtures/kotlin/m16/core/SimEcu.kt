@@ -11,7 +11,15 @@ import kotlin.math.sin
 class SimEcu(
     private val lineEcho: Boolean = true,
     private val testTimeScale: Double = 1.0,
+    /**
+     * Zero answers each request two milliseconds later, which is all the app needs. Set to 4.096
+     * and the replies leave on that tick, as the real ECU's do, and each byte takes its ten bit
+     * times on the wire: for anything that must keep step with the ECU.
+     */
+    tickMs: Double = 0.0,
 ) : Transport {
+    private val tickNanos = (tickMs * 1_000_000).toLong()
+    private val byteNanos = 1_280_000L   // ten bits at 7812.5 baud
     override val description = "Simulated 1.6M" + if (lineEcho) " (single-wire echo)" else ""
 
     private class Pending(val at: Long, val byte: Int, val baud: Int)
@@ -78,7 +86,12 @@ class SimEcu(
     }
 
     private fun ecuSend(b: Int, delayMs: Long = 2) {
-        rx.add(Pending(now() + ms(delayMs), b and 0xFF, ecuBaud))
+        val at = if (tickNanos > 0 && ecuBaud != 1200) {
+            // The request counts once its last bit is in; the reply starts on the next tick after that.
+            val heard = now() + byteNanos - bootNanos
+            (heard / tickNanos + 1) * tickNanos + bootNanos + byteNanos
+        } else now() + ms(delayMs)
+        rx.add(Pending(at, b and 0xFF, ecuBaud))
     }
 
     private fun variable(code: Int): Int {
@@ -215,7 +228,7 @@ class SimEcu(
         check(!closed) { "closed" }
         for (raw in bytes) {
             val b = raw.toInt() and 0xFF
-            if (lineEcho) rx.add(Pending(now(), b, hostBaud))
+            if (lineEcho) rx.add(Pending(now() + if (tickNanos > 0 && hostBaud != 1200) byteNanos else 0L, b, hostBaud))
             if (hostBaud == ecuBaud) ecuReceive(b)
         }
     }
@@ -232,7 +245,7 @@ class SimEcu(
                 continue
             }
             if (now() >= deadline) break
-            Thread.sleep(1)
+            if (tickNanos > 0) java.util.concurrent.locks.LockSupport.parkNanos(50_000) else Thread.sleep(1)
         }
         return out.toByteArray()
     }

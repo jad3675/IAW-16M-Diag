@@ -1,0 +1,29 @@
+// What the protocol engine needs from the hardware. The ESP32 build implements these over UART2
+// and Bluetooth; the host build implements them over a pipe to the simulated ECU.
+#pragma once
+#include <stdint.h>
+
+namespace m16 {
+
+enum class Baud : uint8_t { Init1200, Diag7812 };
+
+/** The diagnostic line. Half duplex on one wire, so every byte written is also read back. */
+struct Port {
+    virtual void setBaud(Baud b) = 0;          // waits for anything still being sent
+    virtual void write(uint8_t b) = 0;
+    virtual int read(uint32_t timeoutUs) = 0;  // one byte, or -1 when the time runs out
+    virtual void purge() = 0;
+    virtual uint64_t micros() = 0;
+    virtual void sleepMs(uint32_t ms) = 0;
+    virtual ~Port() {}
+};
+
+/** The way out to a phone. Sending must never hold the ECU loop up: drop the frame if there is no room. */
+struct Link {
+    virtual void send(const uint8_t* frame, uint8_t len) = 0;
+    virtual uint8_t poll(uint8_t* frame, uint8_t cap) = 0;   // a waiting command, or 0
+    virtual uint8_t dropped() { return 0; }                  // frames dropped since the last call
+    virtual ~Link() {}
+};
+
+}  // namespace m16

@@ -205,6 +205,13 @@ This project ships no chip images and no table values. Bring your own.
 To run it locally: `python3 -m http.server --directory docs`. Its arithmetic is checked by
 `node docs/test/log.test.js` and `node docs/test/chip.test.js`.
 
+## Daughter box (in design)
+
+A small ESP32 board that takes the cable's place on the 3-pin plug, holds the ECU conversation
+itself and sends the results to the phone over Bluetooth. Designed and tested against the
+simulated ECU, not yet built, and the app does not talk to it yet. Wiring diagram, parts list,
+firmware and the state of things are in [box/](box/README.md).
+
 ## What you need
 
 - An Android phone or tablet, Android 8.0 or later, with USB host (OTG) support.
@@ -273,6 +280,9 @@ Keep the same key across releases, or users will have to uninstall before updati
   session, records logs and opens every screen. It exists to catch start-up and drawing crashes
   without a phone.
 
+- `:core:test` also builds the daughter box's firmware for the desktop and runs it against the same
+  simulated ECU, if a C++ compiler is on the path. Without one those tests are skipped.
+
 If Robolectric cannot download its Android runtime by itself, set `ROBOLECTRIC_DEPS` to a folder
 holding the `android-all-instrumented` jars and it runs offline.
 
@@ -283,6 +293,7 @@ holding the `android-all-instrumented` jars and it runs offline.
 | `core/` | Plain Kotlin, no Android. Protocol (`Ecu16M`), scaling and fault tables (`Model`), logging (`Logging`), map grid and chip images (`MapGrid`), analysis (`Analysis`, `Track`). |
 | `core/src/testFixtures/` | The simulated ECU. Used by the tests, not shipped in the app. |
 | `app/` | Compose UI, USB transport, phone sensors, recording service. |
+| `box/` | The daughter box: hardware notes, link definition and ESP32 firmware. |
 
 ## Protocol
 
