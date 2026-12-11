@@ -2,7 +2,9 @@
 //
 //   m16box-host --selftest          checks the line guard and fuzzes the engine against a small
 //                                   built-in ECU in simulated time. No other program needed.
-//   m16box-host [--boot=warm]       runs the engine in real time with its serial port and its
+//   m16box-host --scale             prints the scaling tables, for checking against the app's.
+//   m16box-host [--boot=warm] [--analog] [--tell]
+//                                   runs the engine in real time with its serial port and its
 //                                   Bluetooth link carried over stdin/stdout, so that the Kotlin
 //                                   tests can put the repo's simulated ECU on the other end.
 //
@@ -21,7 +23,9 @@
 #include <io.h>
 #endif
 
+#include "m16_aim.h"
 #include "m16_box.h"
+#include "m16_text.h"
 
 using namespace m16;
 
@@ -82,12 +86,65 @@ struct PipeLink : Link {
     }
 };
 
-int bridge(Box::BootKind boot) {
+/** Wideband voltages from the other end of the pipe. */
+struct PipeAnalog : Analog {
+    uint8_t read(int16_t mv[2]) override {
+        uint8_t m = 'A';
+        out(&m, 1);
+        uint8_t r[5];
+        in(r, 5);
+        mv[0] = int16_t(r[1] | r[2] << 8);
+        mv[1] = int16_t(r[3] | r[4] << 8);
+        return r[0];
+    }
+};
+
+struct MemoryStore : Store {
+    Cal kept[2];
+    bool load(Cal cal[2]) override { cal[0] = kept[0]; cal[1] = kept[1]; return true; }
+    void save(const Cal cal[2]) override { kept[0] = cal[0]; kept[1] = cal[1]; }
+};
+
+/** Also passes on, as text, what the wifi page and the AiM logger would be sent for each sample. */
+struct TellingLink : PipeLink {
+    void latest(const Snapshot& s) override {
+        char buf[160];
+        size_t n = text::line(s, buf, sizeof buf);
+        uint8_t m[2] = {'T', uint8_t(n)};
+        out(m, 2);
+        out(buf, n);
+        // one second of the AiM stream for this snapshot
+        uint8_t pk[5], count = 0, all[100 * 5];
+        for (uint8_t t = 0; t < 100; t++) if (aim::tick(t, s, pk)) { std::memcpy(all + 5 * count, pk, 5); count++; }
+        uint8_t h[2] = {'M', count};
+        out(h, 2);
+        out(all, size_t(count) * 5);
+    }
+};
+
+int bridge(Box::BootKind boot, bool analog, bool tell) {
     PipePort port;
-    PipeLink link;
-    Box box(port, link, boot, 0, 1);
+    PipeLink plain;
+    TellingLink telling;
+    PipeLink& link = tell ? static_cast<PipeLink&>(telling) : plain;
+    PipeAnalog wideband;
+    MemoryStore store;
+    Box box(port, link, boot, 0, 2, analog ? &wideband : nullptr, &store);
     while (!link.quit) box.step();
     return box.refused() == 0 ? 0 : 3;
+}
+
+/** The scaling tables, for checking against the app's. */
+int dumpScale() {
+    for (int raw = 0; raw < 256; raw++)
+        std::printf("B %d %u %u %d %u %u %u %u\n", raw, unsigned(scale::throttleWords(uint8_t(raw))),
+                    unsigned(scale::throttleTenthsDeg(uint8_t(raw))), int(scale::tempC(uint8_t(raw))),
+                    unsigned(scale::batteryMv(uint8_t(raw))), unsigned(scale::baroMmHg(uint8_t(raw))),
+                    unsigned(scale::advanceTenths(uint8_t(raw))), 0u);
+    for (unsigned w = 229; w < 65536; w += 97) std::printf("W %u %u %u\n", w, unsigned(scale::rpm(uint16_t(w))), unsigned(scale::injectorUs(uint16_t(w))));
+    std::printf("W 65535 %u %u\n", unsigned(scale::rpm(0xFFFF)), unsigned(scale::injectorUs(0xFFFF)));
+    std::printf("W 0 %u 0\n", unsigned(scale::rpm(0)));
+    return 0;
 }
 
 // =============================================================== selftest
@@ -215,6 +272,11 @@ struct FuzzLink : Link {
                 for (uint8_t i = 2; i < len; i++) f[i] = uint8_t(rng() % 4 ? 1 + rng() % 0x30 : rng());
                 break;
             case 5: f[0] = frame::CANCEL_TEST; len = 1; break;
+            case 6:                          // a calibration, sometimes well formed
+                f[0] = frame::SET_CAL; f[1] = uint8_t(rng() % 3);
+                len = uint8_t(rng() % 4 ? 10 : 2 + rng() % 12);
+                for (uint8_t i = 2; i < len; i++) f[i] = uint8_t(rng());
+                break;
             default:                         // noise
                 len = uint8_t(1 + rng() % cap);
                 for (uint8_t i = 0; i < len; i++) f[i] = uint8_t(rng());
@@ -248,7 +310,43 @@ int selftest() {
         CHECK(LineGuard::isTest(uint8_t(b)) == listed, "test list wrong for %02X", b);
     }
 
-    // 2. the engine against the built-in ECU, with a phone sending anything it likes
+    // 2. the AiM stream. 1003 rpm is the worked example in circulation: 01 A3 03 EB 92.
+    {
+        uint8_t pk[5];
+        aim::packet(1, 1003, pk);
+        CHECK(pk[0] == 0x01 && pk[1] == 0xA3 && pk[2] == 0x03 && pk[3] == 0xEB && pk[4] == 0x92, "AiM packet %02X %02X %02X %02X %02X", pk[0], pk[1], pk[2], pk[3], pk[4]);
+        Snapshot s;
+        int n = 0;
+        for (uint8_t t = 0; t < 100; t++) if (aim::tick(t, s, pk)) n++;
+        CHECK(n == 0, "%d AiM packets with no ECU", n);
+        s.polling = true; s.revWord = 15000; s.tps = 100; s.water = 135; s.air = 78; s.battery = 222;
+        int per[256] = {0};
+        for (uint8_t t = 0; t < 100; t++) if (aim::tick(t, s, pk)) {
+            per[pk[0]]++;
+            CHECK(pk[1] == 0xA3 && pk[4] == uint8_t(pk[0] + pk[1] + pk[2] + pk[3]), "AiM framing");
+            unsigned v = unsigned(pk[2] << 8 | pk[3]);
+            if (pk[0] == aim::CH_RPM) CHECK(v == 1000, "rpm %u", v);
+            if (pk[0] == aim::CH_WATER) CHECK(v == 1800, "water %u (80 C is 1800)", v);
+            if (pk[0] == aim::CH_AIR) CHECK(v == 1230, "air %u (23 C is 1230)", v);
+            if (pk[0] == aim::CH_BATTERY) CHECK(v == 1387, "battery %u (13.875 V is 1387)", v);
+            if (pk[0] == aim::CH_THROTTLE) CHECK(v == 169, "throttle %u (16.9 degrees is 169)", v);
+        }
+        CHECK(per[aim::CH_RPM] == 10 && per[aim::CH_THROTTLE] == 10 && per[aim::CH_BATTERY] == 5 && per[aim::CH_WATER] == 2 &&
+              per[aim::CH_AIR] == 2 && per[aim::CH_LAMBDA] == 0, "AiM rates %d %d %d %d %d %d", per[1], per[45], per[33], per[17], per[97], per[105]);
+        Cal c; c.mv1 = 500; c.lambda1 = 683; c.mv2 = 4500; c.lambda2 = 1365;
+        CHECK(c.lambda1000(2500) == 1024, "calibration midpoint %u", unsigned(c.lambda1000(2500)));
+        CHECK(Cal().lambda1000(2500) == 0, "no calibration should give no lambda");
+        s.analogValid = 1; s.lambda1000[0] = c.lambda1000(2500);
+        int lam = 0;
+        for (uint8_t t = 0; t < 100; t++) if (aim::tick(t, s, pk) && pk[0] == aim::CH_LAMBDA) { lam++; CHECK((pk[2] << 8 | pk[3]) == 1024, "lambda"); }
+        CHECK(lam == 10, "%d lambda packets a second", lam);
+        char line[160];
+        s.injWord = 1150; s.advance = 32; s.baro = 234; s.fgstat = 0x06; s.stampUs = 12345678; s.mv[0] = 2500;
+        size_t len = text::line(s, line, sizeof line);
+        CHECK(len && !std::strcmp(line, "12.345,1000,100,16.9,2.300,16.0,80,23,760,13.87,06,1.024,,2.500,"), "page line: %s", line);
+    }
+
+    // 3. the engine against the built-in ECU, with a phone sending anything it likes
     FakeEcu ecu;
     FuzzLink link;
     Box box(ecu, link, Box::BootKind::PowerOn, 0, 1);
@@ -284,13 +382,17 @@ int selftest() {
 
 int main(int argc, char** argv) {
     Box::BootKind boot = Box::BootKind::PowerOn;
+    bool analog = false, tell = false;
     for (int i = 1; i < argc; i++) {
         if (!std::strcmp(argv[i], "--selftest")) return selftest();
+        if (!std::strcmp(argv[i], "--scale")) return dumpScale();
         if (!std::strcmp(argv[i], "--boot=warm")) boot = Box::BootKind::Warm;
+        if (!std::strcmp(argv[i], "--analog")) analog = true;       // wideband voltages come from the other end of the pipe
+        if (!std::strcmp(argv[i], "--tell")) tell = true;           // also send the wifi page's line and the AiM packets
     }
 #ifdef _WIN32
     _setmode(0, _O_BINARY);
     _setmode(1, _O_BINARY);
 #endif
-    return bridge(boot);
+    return bridge(boot, analog, tell);
 }

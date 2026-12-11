@@ -25,8 +25,10 @@ inline void le32(uint8_t* p, uint32_t v) { le16(p, uint16_t(v)); le16(p + 2, uin
 inline int bitsSet(uint8_t v) { int n = 0; for (; v; v &= uint8_t(v - 1)) n++; return n; }
 }  // namespace
 
-Box::Box(Port& port, Link& link, BootKind boot, uint8_t fwMajor, uint8_t fwMinor)
-    : port_(port), link_(link), boot_(boot), fwMajor_(fwMajor), fwMinor_(fwMinor) {}
+Box::Box(Port& port, Link& link, BootKind boot, uint8_t fwMajor, uint8_t fwMinor, Analog* analog, Store* store)
+    : port_(port), link_(link), boot_(boot), fwMajor_(fwMajor), fwMinor_(fwMinor), analog_(analog), store_(store) {
+    if (store_) store_->load(cal_);
+}
 
 void Box::step() {
     if (!connected_) {
@@ -267,8 +269,10 @@ void Box::idle(uint32_t ms) {
 /** Everything the rotation carries, once, so the phone has a whole picture from the first sample. */
 bool Box::sweep() {
     uint8_t values[sizeof SWEEP];
-    for (uint8_t i = 0; i < sizeof SWEEP; i++)
+    for (uint8_t i = 0; i < sizeof SWEEP; i++) {
         if (!readVar(SWEEP[i], values[i])) return false;
+        note(SWEEP[i], values[i]);
+    }
     sendVars(frame::TAG_SWEEP, SWEEP, values, sizeof SWEEP);
     return true;
 }
@@ -280,7 +284,7 @@ bool Box::sample() {
     uint8_t h;
     // The first reply of the sample fixes its time.
     if (!readVar(var::REV_MSB, h)) return false;
-    uint32_t stamp = uint32_t(lastReplyUs_);
+    uint64_t stamp = lastReplyUs_;
     uint8_t l, h2;
     if (!readVar(var::REV_LSB, l) || !readVar(var::REV_MSB, h2)) return false;
     if (h != h2) {
@@ -295,10 +299,33 @@ bool Box::sample() {
     slot_ = uint8_t((slot_ + 1) % sizeof ROTATION);
     if (!readVar(code, extra)) return false;
 
+    snap_.polling = true;
+    snap_.seq = seq_++;
+    snap_.stampUs = stamp;
+    snap_.revWord = rev;
+    snap_.injWord = inj;
+    snap_.tps = tps;
+    note(code, extra);
+    snap_.analogValid = 0;
+    if (analog_) {
+        // Whatever the ADC last converted, sent ahead of the sample it belongs to so the phone
+        // can put the two together when the sample arrives.
+        snap_.analogValid = uint8_t(analog_->read(snap_.mv) & 3);
+        for (uint8_t ch = 0; ch < 2; ch++)
+            snap_.lambda1000[ch] = (snap_.analogValid >> ch) & 1 ? cal_[ch].lambda1000(snap_.mv[ch]) : 0;
+        uint8_t a[8];
+        a[0] = frame::WIDEBAND;
+        le16(a + 1, snap_.seq);
+        le16(a + 3, uint16_t(snap_.mv[0]));
+        le16(a + 5, uint16_t(snap_.mv[1]));
+        a[7] = snap_.analogValid;
+        link_.send(a, sizeof a);
+    }
+
     uint8_t f[15];
     f[0] = frame::SAMPLE;
-    le16(f + 1, seq_++);
-    le32(f + 3, stamp);
+    le16(f + 1, snap_.seq);
+    le32(f + 3, uint32_t(stamp));
     le16(f + 7, rev);
     le16(f + 9, inj);
     f[11] = tps;
@@ -307,7 +334,21 @@ bool Box::sample() {
     f[14] = sampleFlags_;
     link_.send(f, sizeof f);
     samples_++;
+    link_.latest(snap_);
     return true;
+}
+
+void Box::note(uint8_t code, uint8_t value) {
+    switch (code) {
+        case var::ADVANCE: snap_.advance = value; break;
+        case var::WATER_TEMP: snap_.water = value; break;
+        case var::AIR_TEMP: snap_.air = value; break;
+        case var::BARO: snap_.baro = value; break;
+        case var::BATTERY: snap_.battery = value; break;
+        case var::TPS_TRIM: snap_.tpsTrim = value; break;
+        case var::FGSTAT: snap_.fgstat = value; break;
+        default: break;
+    }
 }
 
 void Box::serviceCommand() {
@@ -317,6 +358,10 @@ void Box::serviceCommand() {
     switch (cmd[0]) {
         case frame::HELLO:
             sendStatus();
+            sendCal();
+            break;
+        case frame::SET_CAL:
+            setCal(cmd, len);
             break;
         case frame::READ_VARS:
             readVars(cmd, len);
@@ -339,7 +384,8 @@ void Box::serviceIdle() {
     uint8_t len = link_.poll(cmd, sizeof cmd);
     if (len == 0) return;
     switch (cmd[0]) {
-        case frame::HELLO: sendStatus(); break;
+        case frame::HELLO: sendStatus(); sendCal(); break;
+        case frame::SET_CAL: setCal(cmd, len); break;
         case frame::READ_VARS: sendNak(cmd[0], len > 1 ? cmd[1] : 0, NakReason::NoEcu); break;
         case frame::RUN_TEST:
             sendNak(cmd[0], len > 1 ? cmd[1] : 0,
@@ -464,6 +510,10 @@ void Box::setState(State s) {
     if (s == state_) return;
     state_ = s;
     sendStatus();
+    if (s != State::Polling && snap_.polling) {
+        snap_.polling = false;
+        link_.latest(snap_);
+    }
 }
 
 void Box::sendStatus() {
@@ -512,6 +562,29 @@ void Box::sendTest(uint8_t code, TestPhase phase, int reply) {
 void Box::sendNak(uint8_t cmd, uint8_t arg, NakReason why) {
     uint8_t f[4] = {frame::NAK, cmd, arg, uint8_t(why)};
     link_.send(f, sizeof f);
+}
+
+void Box::sendCal() {
+    uint8_t f[17];
+    f[0] = frame::CAL;
+    for (uint8_t ch = 0; ch < 2; ch++) {
+        uint8_t* p = f + 1 + 8 * ch;
+        le16(p, cal_[ch].mv1); le16(p + 2, cal_[ch].lambda1); le16(p + 4, cal_[ch].mv2); le16(p + 6, cal_[ch].lambda2);
+    }
+    link_.send(f, sizeof f);
+}
+
+/** type, channel, then millivolts and lambda x 1000 for each of two points. All zero clears it. */
+void Box::setCal(const uint8_t* cmd, uint8_t len) {
+    if (len != 10 || cmd[1] > 1) {
+        sendNak(cmd[0], len > 1 ? cmd[1] : 0, NakReason::Malformed);
+        return;
+    }
+    Cal& c = cal_[cmd[1]];
+    c.mv1 = uint16_t(cmd[2] | cmd[3] << 8); c.lambda1 = uint16_t(cmd[4] | cmd[5] << 8);
+    c.mv2 = uint16_t(cmd[6] | cmd[7] << 8); c.lambda2 = uint16_t(cmd[8] | cmd[9] << 8);
+    if (store_) store_->save(cal_);
+    sendCal();
 }
 
 void Box::sendStats() {

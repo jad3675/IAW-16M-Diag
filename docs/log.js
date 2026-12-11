@@ -120,6 +120,10 @@
     const count = new Int32Array(SIZE * SIZE);
     const inj = new Float64Array(SIZE * SIZE);
     const adv = new Float64Array(SIZE * SIZE);
+    // Wideband lambda, from logs made through the daughter box. Counted apart: not every row has it.
+    const lam = [new Float64Array(SIZE * SIZE), new Float64Array(SIZE * SIZE)];
+    const lamCount = [new Int32Array(SIZE * SIZE), new Int32Array(SIZE * SIZE)];
+    const lamCol = [c.lambda_1, c.lambda_2];
     const cellOf = new Int16Array(log.n).fill(-1);
     for (let i = 0; i < log.n; i++) {
       if (!(c.rpm[i] > 0)) continue;
@@ -137,6 +141,9 @@
       count[cell]++;
       if (c.inj_ms && c.inj_ms[i] === c.inj_ms[i]) inj[cell] += c.inj_ms[i];
       if (c.advance_deg && c.advance_deg[i] === c.advance_deg[i]) adv[cell] += c.advance_deg[i];
+      for (let k = 0; k < 2; k++) {
+        if (lamCol[k] && lamCol[k][i] === lamCol[k][i]) { lam[k][cell] += lamCol[k][i]; lamCount[k][cell]++; }
+      }
       if (i > 0) {
         const dt = log.t[i] - log.t[i - 1];
         if (dt > 0 && dt < 1) seconds[cell] += dt;      // a longer gap is a dropout, not riding
@@ -144,12 +151,16 @@
     }
     const meanInj = new Float64Array(SIZE * SIZE).fill(NaN);
     const meanAdv = new Float64Array(SIZE * SIZE).fill(NaN);
+    const meanLambda = [new Float64Array(SIZE * SIZE).fill(NaN), new Float64Array(SIZE * SIZE).fill(NaN)];
     let total = 0;
     for (let k = 0; k < SIZE * SIZE; k++) {
       total += seconds[k];
       if (count[k]) { meanInj[k] = inj[k] / count[k]; meanAdv[k] = adv[k] / count[k]; }
+      for (let w = 0; w < 2; w++) if (lamCount[w][k]) meanLambda[w][k] = lam[w][k] / lamCount[w][k];
     }
-    return { seconds, count, meanInj, meanAdv, cellOf, total };
+    // Which wideband channels the log carries at all.
+    const hasLambda = [0, 1].map((w) => lamCount[w].some((n) => n > 0));
+    return { seconds, count, meanInj, meanAdv, meanLambda1: meanLambda[0], meanLambda2: meanLambda[1], lambdaCount: lamCount, hasLambda, cellOf, total };
   }
 
   /** GPS positions with the row each came from. Rows repeating the previous fix are skipped. */

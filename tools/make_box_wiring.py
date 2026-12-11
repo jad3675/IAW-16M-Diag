@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Draws box/docs/wiring.svg, the daughter box's wiring diagram. Run from the repo root."""
 
-W, H = 1100, 700
+W, H = 1100, 1060
 out = []
 INK, RED, BLUE, GREY = "#1b1b1b", "#b3261e", "#1f5fa8", "#6b6b6b"
 
@@ -59,7 +59,7 @@ def diode_h(x, y, label, value, colour=RED):
 
 
 out.append(f'<rect width="{W}" height="{H}" fill="#ffffff"/>')
-text(30, 30, "16M daughter box: wiring for the first milestone (ECU to phone, no wideband)", 17, weight="bold")
+text(30, 30, "16M daughter box: wiring", 17, weight="bold")
 
 # ---- supply, left to right along the top
 text(30, 70, "Switched +12 V", weight="bold")
@@ -148,15 +148,13 @@ line([(470, 570), (448, 570), (448, 620)])
 ground(448, 620)
 
 # ---- ESP32 board
-box(840, 50, 230, 600, "#eef6ee")
-text(955, 630, "ESP32-DevKitC-32E", anchor="middle", weight="bold")
-for y, name in ((90, "5V"), (150, "GND"), (220, "3V3"), (490, "GPIO16  (UART2 RX)"), (530, "GPIO17  (UART2 TX)"), (590, "GPIO27")):
+box(840, 50, 230, 940, "#eef6ee")
+text(955, 972, "ESP32-DevKitC-32E", anchor="middle", weight="bold")
+for y, name in ((90, "5V"), (150, "GND"), (220, "3V3"), (490, "GPIO16  (UART2 RX)"), (530, "GPIO17  (UART2 TX)"), (590, "GPIO27"),
+                (750, "GPIO21  (I2C SDA)"), (790, "GPIO22  (I2C SCL)"), (910, "GPIO25  (UART1 TX)")):
     text(850, y + 5, name, weight="bold")
-text(850, 290, "Kept free for later:", 12, colour=GREY)
-text(850, 308, "GPIO21, 22  wideband ADC (I2C)", 12, colour=GREY)
-text(850, 326, "GPIO25, 26  serial out to the AiM", 12, colour=GREY)
-text(850, 362, "On the board already:", 12, colour=GREY)
-text(850, 380, "BOOT button (GPIO0), USB", 12, colour=GREY)
+text(850, 300, "On the board already:", 12, colour=GREY)
+text(850, 318, "BOOT button (GPIO0), USB", 12, colour=GREY)
 
 line([(840, 150), (800, 150), (800, 166)])
 ground(800, 166)
@@ -182,8 +180,82 @@ text(729, 574, "LED", 12, anchor="middle", weight="bold")
 line([(720, 590), (690, 590), (690, 610)])
 ground(690, 610)
 
-text(30, 660, "Numbers beside U1 are the L9637D's own pin numbers (SO-8, on an adapter board). Every ground symbol is one net on the board.", 12, colour=GREY)
-text(30, 678, "Red: supply. Blue: signal. Pin positions on the 3-pin plug are not shown because sources disagree: identify K, L and ground as hardware.md describes.", 12, colour=GREY)
+# ---- wideband inputs: matched dividers into a differential ADC
+out.append(f'<line x1="30" y1="662" x2="820" y2="662" stroke="{GREY}" stroke-width="1" stroke-dasharray="4 4"/>')
+text(30, 682, "Wideband (optional): each controller's 0 to 5 V output, logged and never sent to the ECU", 13, weight="bold")
+
+
+def flag(x, y, label):
+    """A supply net label: a short stub up to a bar."""
+    line([(x, y), (x, y - 16)], RED)
+    line([(x - 10, y - 16), (x + 10, y - 16)], RED, 3)
+    text(x, y - 22, label, 12, anchor="middle", colour=RED, weight="bold")
+
+
+for y, name in ((720, "Wideband 1 +"), (760, "Wideband 1 −"), (800, "Wideband 2 +"), (840, "Wideband 2 −")):
+    text(30, y + 5, name, weight="bold")
+    out.append(f'<circle cx="150" cy="{y}" r="6" fill="#fff" stroke="{INK}" stroke-width="2"/>')
+    line([(156, y), (250, y)], BLUE)
+    out.append(f'<rect x="250" y="{y - 13}" width="46" height="26" rx="3" fill="#fff" stroke="{INK}" stroke-width="2"/>')
+    text(273, y + 5, "÷2", anchor="middle", weight="bold")
+    line([(296, y), (470, y)], BLUE)
+for y, label in ((720, "C5"), (800, "C6")):
+    dot(390, y, BLUE); dot(390, y + 40, BLUE)
+    line([(390, y), (390, y + 17)], BLUE)
+    line([(379, y + 17), (401, y + 17)]); line([(379, y + 23), (401, y + 23)])
+    line([(390, y + 23), (390, y + 40)], BLUE)
+    text(408, y + 18, label, weight="bold"); text(408, y + 33, "100 nF", 12)
+text(30, 778, "JP1 links it to ground", 11, colour=GREY)
+text(30, 858, "JP2 links it to ground", 11, colour=GREY)
+
+box(470, 698, 150, 164)
+text(545, 878, "U3  ADS1115 breakout", anchor="middle", weight="bold")
+for y, name in ((720, "A0"), (760, "A1"), (800, "A2"), (840, "A3")):
+    text(478, y + 5, name, weight="bold")
+for y, name in ((720, "VDD"), (750, "SDA"), (790, "SCL"), (840, "GND, ADDR")):
+    text(612, y + 5, name, anchor="end", weight="bold")
+line([(620, 720), (680, 720)], RED)
+flag(680, 720, "+3.3 V")
+line([(620, 750), (840, 750)], BLUE)
+line([(620, 790), (840, 790)], BLUE)
+line([(620, 840), (680, 840), (680, 852)])
+ground(680, 852)
+
+# one divider, drawn out
+box(30, 900, 248, 92, "#fafafa")
+text(42, 918, "Each ÷2 block", 12, weight="bold")
+line([(60, 945), (95, 945)], BLUE)
+out.append(f'<rect x="95" y="938" width="44" height="14" fill="#fff" stroke="{INK}" stroke-width="2"/>')
+line([(139, 945), (230, 945)], BLUE)
+dot(170, 945, BLUE)
+line([(170, 945), (170, 952)], BLUE)
+out.append(f'<rect x="163" y="952" width="14" height="24" fill="#fff" stroke="{INK}" stroke-width="2"/>')
+line([(170, 976), (170, 978)])
+line([(158, 980), (182, 980)]); line([(162, 984), (178, 984)]); line([(166, 988), (174, 988)])
+text(117, 932, "10 k", 11, anchor="middle"); text(184, 968, "10 k", 11)
+text(52, 962, "in", 11, colour=GREY); text(236, 949, "to ADC", 11, colour=GREY)
+text(205, 918, "0.1 % parts", 11, colour=GREY)
+
+# ---- AiM output
+box(560, 890, 150, 76)
+text(635, 984, "U4  MAX3232 breakout", anchor="middle", weight="bold")
+text(702, 915, "T1IN", anchor="end", weight="bold"); text(568, 915, "T1OUT", weight="bold")
+text(568, 950, "GND", weight="bold"); text(702, 950, "VCC", anchor="end", weight="bold")
+line([(710, 910), (840, 910)], BLUE)
+line([(710, 945), (760, 945)], RED)
+flag(760, 945, "+3.3 V")
+line([(560, 910), (446, 910)], BLUE)
+out.append(f'<circle cx="440" cy="910" r="6" fill="#fff" stroke="{INK}" stroke-width="2"/>')
+text(428, 906, "To the AiM logger's", anchor="end", weight="bold"); text(428, 922, "RS-232 receive wire", anchor="end", weight="bold")
+line([(560, 945), (446, 945)])
+out.append(f'<circle cx="440" cy="945" r="6" fill="#fff" stroke="{INK}" stroke-width="2"/>')
+dot(500, 945)
+line([(500, 945), (500, 957)])
+ground(500, 957)
+text(428, 950, "and its ground", 12, anchor="end", colour=GREY)
+
+text(30, 1020, "Numbers beside U1 are the L9637D's own pin numbers (SO-8, on an adapter board). Every ground symbol is one net on the board; +3.3 V is the DevKitC's 3V3 pin.", 12, colour=GREY)
+text(30, 1038, "Red: supply. Blue: signal. Pin positions on the 3-pin plug are not shown because sources disagree: identify K, L and ground as hardware.md describes.", 12, colour=GREY)
 
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
        f'font-family="Helvetica, Arial, sans-serif">\n' + "\n".join(out) + "\n</svg>\n")

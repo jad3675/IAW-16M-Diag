@@ -63,6 +63,11 @@ data class LiveData(
     val screw: Int? = null,
     /** The pressure reading as the ECU sent it, before scaling. */
     val baroRaw: Int? = null,
+    /** Wideband controllers on the daughter box: volts as measured, and lambda where a calibration is set. */
+    val wb1Volts: Double? = null,
+    val wb2Volts: Double? = null,
+    val lambda1: Double? = null,
+    val lambda2: Double? = null,
 ) {
     val tpsVoltsApprox: Double get() = tpsRaw * ADC_VOLTS_PER_COUNT
     val baroMbar: Int get() = Math.round(baroMmHg * 1.33322).toInt()
@@ -227,5 +232,82 @@ data class MixtureScrew(
 
     companion object {
         const val ARM_COUNTS = 16
+    }
+}
+
+/**
+ * A wideband controller's analogue output as a straight line through two points. Lambda is only
+ * given inside the span the points cover (with a little slack): controllers park their output
+ * outside it to say the sensor is not ready.
+ */
+data class WidebandCal(val label: String, val v1: Double, val lambda1: Double, val v2: Double, val lambda2: Double) {
+    fun lambda(volts: Double): Double? {
+        if (v1 == v2) return null
+        if (volts < minOf(v1, v2) - SLACK_V || volts > maxOf(v1, v2) + SLACK_V) return null
+        return (lambda1 + (volts - v1) * (lambda2 - lambda1) / (v2 - v1)).takeIf { it > 0 }
+    }
+
+    companion object {
+        const val SLACK_V = 0.025
+        /** Petrol's stoichiometric ratio, for showing lambda as AFR. */
+        const val AFR_STOICH = 14.7
+
+        /** AEM X-Series (30-0300, 30-0310, 30-0350): lambda = 0.1621 V + 0.4990, valid from 0.5 to 4.5 V. */
+        val AEM_X = WidebandCal("AEM X-Series", 0.5, 0.1621 * 0.5 + 0.4990, 4.5, 0.1621 * 4.5 + 0.4990)
+        /** Innovate LC-1, LC-2 and LM-2 as shipped: 0 V is 7.35 AFR, 5 V is 22.39 AFR. */
+        val INNOVATE = WidebandCal("Innovate, factory setting", 0.0, 7.35 / AFR_STOICH, 5.0, 22.39 / AFR_STOICH)
+        val PRESETS = listOf(AEM_X, INNOVATE)
+
+        fun custom(v1: Double, lambda1: Double, v2: Double, lambda2: Double) =
+            WidebandCal("%.2f V = %.3f, %.2f V = %.3f".format(java.util.Locale.US, v1, lambda1, v2, lambda2), v1, lambda1, v2, lambda2)
+    }
+}
+
+/**
+ * Reads the mixture screw from a chip carrying the screw readout patch. [readMany] fetches request
+ * codes in the order given, however the ECU is reached.
+ */
+class ScrewReader(private val readMany: (List<Int>) -> Map<Int, Int>, private val log: (String) -> Unit = {}) {
+    /** True once [detect] has found a chip that reports the mixture screw. */
+    var present = false
+        private set
+    private var atKeyOn = 0
+    private var gain = 0x80
+    private var allowed = true
+    private var kneeHi = 0
+
+    /**
+     * Looks for the screw readout patch. In a stock chip requests 26h and 27h return the same
+     * byte, so the two-byte mark cannot turn up by accident. Call once after connecting, and
+     * again after a reconnect: the key-on position is new after every power cycle.
+     */
+    fun detect(): Boolean {
+        present = false
+        val mark = readMany(listOf(Var.PATCH_MARK_1, Var.PATCH_MARK_2))
+        if (mark[Var.PATCH_MARK_1] != 0x16 || mark[Var.PATCH_MARK_2] != 0x4D) {
+            log("Stock diagnostic table: this chip does not report the mixture screw")
+            return false
+        }
+        val v = readMany(listOf(Var.PATCH_VERSION, Var.SCREW_AT_KEY_ON, Var.SCREW_GAIN, Var.SCREW_OFF, Var.SCREW_KNEE_HI))
+        atKeyOn = v.getValue(Var.SCREW_AT_KEY_ON)
+        gain = v.getValue(Var.SCREW_GAIN)
+        allowed = v.getValue(Var.SCREW_OFF) == 0
+        kneeHi = v.getValue(Var.SCREW_KNEE_HI)
+        present = true
+        val now = read()
+        log("Chip reports the mixture screw (readout version ${v[Var.PATCH_VERSION]}): position ${now?.position?.hex2()}h, " +
+            "${atKeyOn.hex2()}h at key-on, ${if (now?.inUse == true) "in use" else "ignored by the ECU"}, " +
+            "gain ${gain.hex2()}h, knee ${now?.kneeRpm} rpm" + if (allowed) "" else ", switched off in this chip")
+        return true
+    }
+
+    /** The screw as it stands now, or null when the chip cannot report it. Two requests. */
+    fun read(): MixtureScrew? {
+        if (!present) return null
+        val v = readMany(listOf(Var.SCREW, Var.SCREW_IN_USE))
+        return MixtureScrew(
+            position = v.getValue(Var.SCREW), atKeyOn = atKeyOn, inUse = v.getValue(Var.SCREW_IN_USE) != 0,
+            gain = gain, allowedByChip = allowed, kneeHi = kneeHi,
+        )
     }
 }

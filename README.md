@@ -3,7 +3,8 @@
 Android diagnostics and logging for the Weber-Marelli IAW 1.6M ECU as fitted to Ducati
 (748, 916, 996 Biposto and relatives). Plug a K-line cable into the phone and the bike and it reads
 live data, reads and clears faults, runs the actuator tests, records rides to CSV, and shows where
-on the fuel map the engine actually spends its time.
+on the fuel map the engine actually spends its time. A small box of your own making can take the
+cable's place and add a wideband: see [Daughter box](#daughter-box).
 
 No laptop, no Windows, no dongle licence.
 
@@ -73,11 +74,11 @@ since key-on, which is why a small tweak can appear to do nothing.
 
 ### Logging
 
-One CSV row per ECU sample, about 15 a second. Columns:
+One CSV row per ECU sample, about 15 a second on the cable. Columns:
 
     time_s, rpm, tps_raw, tps_deg, inj_ms, advance_deg, water_c, air_c, baro_mmhg, battery_v,
     fgstat_hex, rpm_cell, tps_cell, gps_kmh, rpm_per_kmh, gps_lat, gps_lon, gps_acc_m,
-    accel_x, accel_y, accel_z, phone_baro_mmhg, mix_screw, baro_raw
+    accel_x, accel_y, accel_z, phone_baro_mmhg, mix_screw, baro_raw, lambda_1, lambda_2, wb1_v, wb2_v
 
 - Engine speed, throttle and injector time are fresh in every row, spark advance in every other row,
   and the slow values (temperatures, barometer, battery) about once a second.
@@ -85,6 +86,10 @@ One CSV row per ECU sample, about 15 a second. Columns:
 - `rpm_per_kmh` is constant in any one gear, so it tells you the gear without a gear sensor.
 - `baro_raw` is the pressure reading as the ECU sent it, so a log stays usable if the scale is
   ever corrected again.
+- `lambda_1`, `lambda_2`, `wb1_v` and `wb2_v` are the daughter box's two wideband inputs: lambda
+  by the calibration chosen in the app, and the volts it was worked out from, so a log stays
+  usable if the calibration was wrong. Empty on the cable. A lambda reading describes fuel
+  injected a few tenths of a second earlier; the log does not shift it.
 - `mix_screw` is the mixture screw's position, 128 being the middle. It is empty unless the chip in
   the ECU has been changed to report it: see below.
 - `phone_baro_mmhg` is the phone's own barometer: true local pressure. Not every phone has one, and
@@ -205,12 +210,23 @@ This project ships no chip images and no table values. Bring your own.
 To run it locally: `python3 -m http.server --directory docs`. Its arithmetic is checked by
 `node docs/test/log.test.js` and `node docs/test/chip.test.js`.
 
-## Daughter box (in design)
+A log made through the daughter box with a wideband on it also gets lambda traces, and lambda
+averaged in each cell of the grid.
+
+## Daughter box
 
 A small ESP32 board that takes the cable's place on the 3-pin plug, holds the ECU conversation
-itself and sends the results to the phone over Bluetooth. Designed and tested against the
-simulated ECU, not yet built, and the app does not talk to it yet. Wiring diagram, parts list,
-firmware and the state of things are in [box/](box/README.md).
+itself and sends the results to the phone over Bluetooth. Tap **Box** instead of **Cable**. It can
+also log one or two wideband controllers beside the ECU's values, serve a web page to a phone
+with no app, and feed an AiM logger.
+
+It has been designed, written and tested against the simulated ECU, the app included. **Nobody
+has built one yet**, so everything about it on real hardware is unknown. Wiring diagram, parts
+list, firmware and the list of unknowns are in [box/](box/README.md).
+
+With a wideband on the box, the Live tab shows lambda, the log gains four columns, and the Record
+tab's 3D view and the log viewer can show measured lambda in each fuel-map cell. Choose the
+controller on the Tests tab. The readings are logged only. Nothing about them is sent to the ECU.
 
 ## What you need
 
@@ -221,12 +237,14 @@ firmware and the state of things are in [box/](box/README.md).
 - A **Fiat 3-pin diagnostic adapter** (OBD2 socket to the 3-pin plug plus battery clips).
 - A USB-C or micro-USB OTG adapter for the phone.
 
+Or, in place of the last three, a [daughter box](#daughter-box) and a phone with Bluetooth LE.
+
 ## Using it
 
 1. Connect cable, adapter and battery clips. Plug into the phone. The clips matter: a K-line
    adapter's line driver runs from the bike's battery, not from USB. Without them the app reports
    that the adapter cannot hear itself.
-2. Open the app and tap **Connect**. Allow USB access when asked.
+2. Open the app and tap **Cable**. Allow USB access when asked.
 3. If the ECU does not answer at once, the app asks you to switch the ignition off, wait five
    seconds, and switch it on with the kill switch at RUN. The ECU announces itself at power-on and
    the app answers. If the fuel pump does not prime at key-on, the ECU is not running and nothing
@@ -281,7 +299,9 @@ Keep the same key across releases, or users will have to uninstall before updati
   without a phone.
 
 - `:core:test` also builds the daughter box's firmware for the desktop and runs it against the same
-  simulated ECU, if a C++ compiler is on the path. Without one those tests are skipped.
+  simulated ECU, if a C++ compiler is on the path, and `:app:testDebugUnitTest` then runs a whole
+  session of the app through it. Without a compiler those tests are skipped. They run in real
+  time, so `:core:test` takes about three minutes.
 
 If Robolectric cannot download its Android runtime by itself, set `ROBOLECTRIC_DEPS` to a folder
 holding the `android-all-instrumented` jars and it runs offline.
@@ -293,7 +313,7 @@ holding the `android-all-instrumented` jars and it runs offline.
 | `core/` | Plain Kotlin, no Android. Protocol (`Ecu16M`), scaling and fault tables (`Model`), logging (`Logging`), map grid and chip images (`MapGrid`), analysis (`Analysis`, `Track`). |
 | `core/src/testFixtures/` | The simulated ECU. Used by the tests, not shipped in the app. |
 | `app/` | Compose UI, USB transport, phone sensors, recording service. |
-| `box/` | The daughter box: hardware notes, link definition and ESP32 firmware. |
+| `box/` | The daughter box: hardware notes, link definition, ESP32 firmware and its wifi page. |
 
 ## Protocol
 

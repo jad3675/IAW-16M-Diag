@@ -6,11 +6,14 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import m16.core.ActuatorTest
+import m16.core.SimBox
 import m16.core.SimEcu
 import m16.core.SimTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -107,10 +110,79 @@ class AppSmokeTest {
         waitFor("disconnect") { vm.ui.value.conn == Conn.DISCONNECTED }
     }
 
+    /**
+     * The same app through a daughter box: the box's real firmware built for this machine, the
+     * simulated ECU on its serial port, and a wideband on its first input. Skipped where there
+     * is no C++ compiler to build the firmware with.
+     */
+    @Test fun sessionRunsThroughTheDaughterBox() {
+        assumeTrue("box firmware not built: ${SimBox.whyNot}", SimBox.program() != null)
+        val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
+        vm.setWidebandPreset(0, 0)                       // AEM X-Series on input 1
+        assertEquals(listOf("AEM X-Series", null), vm.ui.value.wideband)
+        val sim = SimEcu(lineEcho = true, testTimeScale = 0.05)
+        sim.powerOn()
+        sim.engineRunning = true
+        sim.riding = true
+        val box = SimBox(sim, analog = { 2500 to null })
+        try {
+            vm.connectBoxForTest(box, SimTrack()::advance)
+            waitFor("connection through the box") { vm.ui.value.conn == Conn.CONNECTED && vm.ui.value.live != null }
+            assertTrue(vm.ui.value.viaBox)
+            val d = vm.ui.value.live!!
+            assertTrue("rpm ${d.rpm}", d.rpm in 1000..11000)
+            assertEquals(0.904, d.lambda1!!, 0.001)
+            assertEquals(2.5, d.wb1Volts!!, 1e-9)
+            assertEquals("16M.B9 DEMO", vm.ui.value.partNo)
+            assertEquals(1, vm.ui.value.faults!!.stored.size)
+            assertEquals("55 B0 80 80 80 85", vm.ui.value.wakeCode)
+            waitFor("a sample rate") { vm.ui.value.pollHz > 10 }
+
+            vm.startRecording()
+            waitFor("rows in the log") { (vm.ui.value.rec?.rows ?: 0) > 40 }
+            vm.stopRecording()
+            val rows = vm.ui.value.logs.first().file.readLines()
+            val head = rows[0].split(",")
+            val body = rows.drop(1).map { it.split(",") }
+            assertTrue(body.all { it.size == head.size })
+            assertTrue(body.all { it[head.indexOf("lambda_1")] == "0.904" && it[head.indexOf("wb1_v")] == "2.500" && it[head.indexOf("lambda_2")] == "" })
+            // row times come from the box's clock: evenly spaced, whatever the link did
+            val t = body.map { it[0].toDouble() }
+            assertTrue(t.zipWithNext { a, b -> b - a }.all { it > 0.005 && it < 0.5 })
+            waitFor("lambda by cell") { vm.ui.value.lam1Means?.any { !it.isNaN() } == true }
+
+            // changing the calibration mid-session reaches the box
+            vm.setWidebandPreset(0, 1)
+            waitFor("the new calibration") { vm.ui.value.live?.lambda1?.let { kotlin.math.abs(it - 1.0116) < 0.002 } == true }
+
+            // the engine stops; a test runs through the box and the session carries on
+            sim.riding = false; sim.engineRunning = false
+            waitFor("engine stopped") { vm.ui.value.live?.engineTurning == false }
+            vm.runTest(ActuatorTest.CLEAR_ERRORS)
+            waitFor("the test", 30_000) { vm.ui.value.test?.finished == true }
+            assertTrue(vm.ui.value.test!!.message, vm.ui.value.test!!.message.startsWith("Completed"))
+            vm.dismissTest()
+            waitFor("faults cleared") { vm.ui.value.faults?.stored?.isEmpty() == true }
+
+            // the ECU loses power; the box finds it again and so does the app
+            sim.powerOff()
+            waitFor("the loss to be noticed", 20_000) { vm.ui.value.conn == Conn.CONNECTING }
+            sim.powerOn()
+            waitFor("reconnection", 30_000) { vm.ui.value.conn == Conn.CONNECTED }
+            vm.disconnect()
+            waitFor("disconnect") { vm.ui.value.conn == Conn.DISCONNECTED }
+        } finally {
+            box.stop()
+            vm.setWidebandPreset(0, null)
+        }
+        assertEquals(null, box.lineFault())
+    }
+
     @Test fun everyScreenDraws() {
         val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
         compose.setContent { App(vm, onShareLog = {}, onRecord = { vm.startRecording() }, onShareFile = { _, _ -> }, onLoadChip = {}) }
-        compose.onNodeWithText("Connect").assertExists()
+        compose.onNodeWithText("Cable").assertExists()
+        compose.onNodeWithText("Box").assertExists()
         compose.onNodeWithText("Demo").assertDoesNotExist()
         connectSimulated(vm)
         compose.waitForIdle()

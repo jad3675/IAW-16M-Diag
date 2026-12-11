@@ -15,7 +15,9 @@ public:
     /** Warm: the box restarted by itself, so the ECU may still be in diagnostic mode. */
     enum class BootKind : uint8_t { PowerOn, Warm };
 
-    Box(Port& port, Link& link, BootKind boot, uint8_t fwMajor, uint8_t fwMinor);
+    /** [analog] and [store] are optional: without them the box is an ECU reader and nothing more. */
+    Box(Port& port, Link& link, BootKind boot, uint8_t fwMajor, uint8_t fwMinor,
+        Analog* analog = nullptr, Store* store = nullptr);
 
     /** One unit of work: a connection attempt, or one sample and at most one command. Call for ever. */
     void step();
@@ -30,6 +32,10 @@ private:
     Link& link_;
     const BootKind boot_;
     const uint8_t fwMajor_, fwMinor_;
+    Analog* const analog_;
+    Store* const store_;
+    Cal cal_[2];
+    Snapshot snap_;
 
     State state_ = State::Boot;
     LineGuard::Mode mode_ = LineGuard::Mode::Init;
@@ -88,6 +94,9 @@ private:
     void sendTest(uint8_t code, TestPhase phase, int reply);
     void sendNak(uint8_t cmd, uint8_t arg, NakReason why);
     void sendStats();
+    void sendCal();
+    void setCal(const uint8_t* cmd, uint8_t len);
+    void note(uint8_t code, uint8_t value);
 };
 
 }  // namespace m16

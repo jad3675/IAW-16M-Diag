@@ -24,6 +24,9 @@
     // ghost: what a chip's own code makes of the same ride, once it has been run through (see replayRide)
     { key: 'inj_ms', label: 'Injector time', unit: 'ms', digits: 2, min: 0, ghost: 'inj_pred' },
     { key: 'advance_deg', label: 'Spark advance', unit: '°', digits: 1, min: 0, ghost: 'adv_pred' },
+    // only in logs made through a daughter box with a wideband controller on it
+    { key: 'lambda_1', label: 'Lambda 1', unit: 'λ', digits: 2 },
+    { key: 'lambda_2', label: 'Lambda 2', unit: 'λ', digits: 2 },
     { key: 'speed_shown', label: 'Road speed', get unit() { return U.speed; }, digits: 0, min: 0 },
     // only in logs from a phone with a barometer
     { key: 'height_shown', label: 'Height above start', get unit() { return U.height; }, digits: 0 },
@@ -48,6 +51,8 @@
       { key: 'seconds', label: 'Time', unit: 's', digits: 1, note: 'square-root scale, so briefly visited cells still show' },
       { key: 'meanInj', label: 'Injector time', unit: 'ms', digits: 2, note: 'average while in the cell' },
       { key: 'meanAdv', label: 'Spark advance', unit: '°', digits: 1, note: 'average while in the cell' },
+      { key: 'meanLambda1', label: 'Lambda 1', unit: 'λ', digits: 2, note: 'average wideband reading while in the cell; below 1 is rich' },
+      { key: 'meanLambda2', label: 'Lambda 2', unit: 'λ', digits: 2, note: 'average wideband reading while in the cell; below 1 is rich' },
     ],
     [
       { key: 'fuelMs', label: 'Fuel table', unit: 'ms', digits: 2, note: 'injector time from the table alone, before any trim' },
@@ -293,7 +298,9 @@
   const anyValue = (set, key) => !!set && set[key].some((v) => v === v);
   const modesOnOffer = (src) => GRID_MODES[src].filter((m) =>
     src === CHIP ? !!state.chip[m.key] : src === AGAINST ? anyValue(state.cmpAny, m.key) : src === PAIR ? anyValue(state.pair, m.key)
-      : src === EDITS ? !!state.edits && state.edits[{ fuelPct: 'fuelChanged', sparkDiff: 'sparkChanged', vertDiff: 'vertChanged' }[m.key]] > 0 : true);
+      : src === EDITS ? !!state.edits && state.edits[{ fuelPct: 'fuelChanged', sparkDiff: 'sparkChanged', vertDiff: 'vertChanged' }[m.key]] > 0
+      // lambda only where the log has a wideband in it
+      : m.key === 'meanLambda1' || m.key === 'meanLambda2' ? anyValue(state.cells, m.key) : true);
   const valuesFor = (key) =>
     (state.source === CHIP ? state.chip : state.source === AGAINST ? state.cmp : state.source === PAIR ? state.pair : state.source === EDITS ? state.edits : state.cells)[key];
   function sourcesOnOffer() {

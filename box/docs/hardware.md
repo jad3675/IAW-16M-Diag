@@ -1,6 +1,8 @@
-# Daughter box: hardware for the first milestone
+# Daughter box: hardware
 
-ECU to phone over Bluetooth. No wideband, no wifi page, no AiM output yet; their pins are kept free.
+Everything above the dashed line in the diagram is the box itself: ECU to phone. Below it are two
+optional additions, the wideband inputs and the AiM output. Build the top half first; the firmware
+runs the same with the rest missing.
 
 **Not built.** Part choices and pin numbers below were checked against data sheets on 2026-12-11.
 Nothing has been powered.
@@ -26,13 +28,28 @@ Nothing has been powered.
 | | Fiat 3-pin to OBD adapter lead, a second one | 1 | Cut off the OBD end and keep the 3-pin plug with its tails: it is known to fit the bike and its wires are already identified by the lead you have. The alternative is a 3-way AMP Superseal 1.5 housing and terminals. |
 | | Perfboard, 22 AWG wire, heat-shrink, a box | | |
 
-Not needed yet: an I2C ADC breakout for the wideband, and an RS-232 driver for the AiM.
+For the wideband inputs:
+
+| Ref | Part | Qty | Why this one |
+|---|---|---|---|
+| U3 | **ADS1115** breakout board | 1 | 16-bit ADC with two differential inputs, on I2C. It takes 2.0 to 5.5 V, so it runs from the 3.3 V rail and needs no level shifting. Its inputs must stay within 0.3 V of its supply, which is why the 0 to 5 V signals are halved first. `ADDR` to ground gives address 48h. Most breakouts carry the I2C pull-ups; if yours does not, add 4.7 kΩ from SDA and from SCL to 3.3 V. |
+| | 10 kΩ **0.1%** resistors | 8 | Four matched halving dividers. Matching matters more than the value. |
+| C5, C6 | 100 nF ceramic | 2 | Across each input pair at the ADC. |
+| JP1, JP2 | Two-pin header and jumper | 2 | Ties a controller's signal return to the box's ground. |
+
+For the AiM output:
+
+| Ref | Part | Qty | Why this one |
+|---|---|---|---|
+| U4 | **MAX3232** breakout board | 1 | Turns the ESP32's 3.3 V serial into RS-232 levels, which the AiM's ECU input expects. Powered from 3.3 V. From memory, not looked up. |
 
 Sources: [L9637](https://www.st.com/en/automotive-analog-and-power/l9637.html),
 [TSR 1](https://tracopower.com/tsr1-datasheet),
 [1.5KE24A](https://www.littelfuse.com/products/overvoltage-protection/tvs-diodes/leaded/1-5ke/1-5ke24a),
-[ESP32-DevKitC](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html).
-The 1N5819 is from memory, not looked up.
+[ESP32-DevKitC](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html),
+[ADS1115](https://www.ti.com/lit/gpn/ads1115),
+[AiM's serial protocol](https://support.aimshop.com/downloads/ecu/aim/AiM_SequentialCAN+UART.pdf).
+The 1N5819 and the MAX3232 are from memory, not looked up.
 
 ## Connections
 
@@ -54,7 +71,30 @@ The 1N5819 is from memory, not looked up.
 | Plug's ground wire | Ground |
 | Battery negative or a frame earth | Ground |
 
-Reserved, leave unconnected: `GPIO21`/`GPIO22` (I2C, wideband ADC) and `GPIO25`/`GPIO26` (serial to the AiM).
+Wideband, if fitted:
+
+| From | To |
+|---|---|
+| DevKitC `3V3` | U3 `VDD` |
+| DevKitC `GPIO21` | U3 `SDA` |
+| DevKitC `GPIO22` | U3 `SCL` |
+| U3 `GND` and `ADDR` | Ground |
+| Wideband 1 output | 10 kΩ to U3 `A0`; 10 kΩ from `A0` to ground |
+| Wideband 1 signal return | 10 kΩ to U3 `A1`; 10 kΩ from `A1` to ground; JP1 from the return to ground |
+| Wideband 2 output and return | The same again on `A2` and `A3`, with JP2 |
+| C5, C6 | `A0` to `A1`, and `A2` to `A3` |
+
+AiM, if fitted:
+
+| From | To |
+|---|---|
+| DevKitC `3V3` | U4 `VCC` |
+| DevKitC `GPIO25` | U4 `T1IN` (logic side) |
+| U4 `T1OUT` (RS-232 side) | The logger's RS-232 receive wire |
+| U4 `GND` | Ground, and the logger's ground |
+
+Which wire of the AiM harness is its RS-232 receive is in AiM's own pin-out for your logger; it
+has not been looked up here.
 
 ## The 3-pin plug
 
@@ -82,6 +122,24 @@ meter OBD pin 15 of the cable against ground.
   drawn and try; if the ECU ignores the handshake (the LED keeps blinking slowly and the USB log
   never reaches "polling"), link the L pad to K. L is an input at the ECU under ISO 9141, so the
   link only lets the ECU hear on L what is on K. That fallback is untested.
+
+## The wideband inputs
+
+Each controller's output and its return go to their own differential pair, both through the same
+halving divider. The ADC then measures output minus return, so a difference between the
+controller's ground and the box's cancels instead of reading as mixture. The firmware turns the
+reading back into millivolts at the controller: a quarter of a millivolt a count.
+
+- **AEM X-Series:** white is the output, brown is the return. AEM's manual says brown must also be
+  tied to ground at the logger, so **fit the jumper**.
+- **Innovate LC-1, LC-2:** the analogue output on one input's `+`, and a wire from the
+  controller's ground to that input's `−`. Jumper fitted or not; with it off the box measures
+  against the controller's own ground, which is the better reading.
+- **Any other controller:** the same idea. In the app, enter two points from its manual.
+- A controller powered while the box is not does no harm: the dividers limit what reaches the ADC.
+- An unused input reads about 0 V. Leave it set to Off in the app.
+
+Nothing on this half of the board connects to the ECU.
 
 ## Supply
 
@@ -112,6 +170,7 @@ meter OBD pin 15 of the cable against ground.
    blink slowly. `LINE FAULT` and a fast blink now mean the box cannot hear its own bytes: U1's
    supply, R1, or TX and RX swapped.
 4. On the bike, with the USB log running, key on.
+5. Wideband and AiM afterwards, one at a time. The log says `Wideband ADC found` when U3 answers.
 
 ## What the first run on the bike should answer
 
@@ -121,4 +180,5 @@ meter OBD pin 15 of the cable against ground.
 | Does it keep step with the ECU? | The `timing:` line every thousand requests. Mean should be 4096 µs, one tick. About 8200 means every request is missing a tick. |
 | Is K alone enough? | It reaches `polling`. |
 | Does it survive cranking? | `ECU found n time(s)` going up means the ECU dropped and was found again; the uptime in brackets going back to zero means the box itself reset. |
-| Does Bluetooth hold from where the box sits, engine running? | `frames dropped` in the timing line, and the app. |
+| Does Bluetooth hold from where the box sits, engine running? | `frames dropped` in the timing line, and the app's log, which reports frames lost on the way. |
+| Is the wideband reading right? | The app's Live tab shows volts beside lambda. Put a meter on the controller's output. |

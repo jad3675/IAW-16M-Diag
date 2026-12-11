@@ -1,12 +1,6 @@
 package m16.core
 
 import org.junit.jupiter.api.Assumptions.assumeTrue
-import java.io.DataInputStream
-import java.io.File
-import java.util.concurrent.ConcurrentLinkedQueue
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -25,100 +19,26 @@ import kotlin.test.fail
  * Needs a C++ compiler. Without one these tests are skipped, not failed.
  */
 class BoxFirmwareTest {
-    companion object {
-        private val firmwareDir: File? = listOf("../box/firmware", "box/firmware").map { File(it) }.firstOrNull { it.isDirectory }
-        private var built: File? = null
-        private var whyNot: String? = null
-
-        @Synchronized
-        private fun hostProgram(): File? {
-            built?.let { return it }
-            if (whyNot != null) return null
-            val dir = firmwareDir ?: run { whyNot = "box/firmware not found"; return null }
-            val out = File("build/boxhost").apply { mkdirs() }
-            val exe = File(out, if (System.getProperty("os.name").startsWith("Windows")) "m16box-host.exe" else "m16box-host")
-            for (cxx in listOf(System.getenv("CXX"), "c++", "g++", "clang++").filterNotNull()) {
-                val ok = runCatching {
-                    val p = ProcessBuilder(
-                        cxx, "-std=c++17", "-O2", "-I", File(dir, "lib/m16box").path,
-                        File(dir, "host/host_main.cpp").path, File(dir, "lib/m16box/m16_box.cpp").path, "-o", exe.path,
-                    ).redirectErrorStream(true).start()
-                    val log = p.inputStream.bufferedReader().readText()
-                    if (p.waitFor() != 0) { whyNot = "$cxx failed:\n$log"; false } else true
-                }.getOrDefault(false)
-                if (ok) { built = exe.absoluteFile; whyNot = null; return built }
-            }
-            if (whyNot == null) whyNot = "no C++ compiler on the path"
-            return null
-        }
-
-        private val ALLOWED_TESTS = ActuatorTest.entries.map { it.code }.toSet()
-
-        /** Independent of the firmware's own list: what this box may ever put on the line. */
-        fun mayBeSent(baud: Int, b: Int): Boolean = when {
-            b == 0x8E || b == 0x8F -> false
-            baud == 1200 -> b == 0x0F || b == 0xAA || b == 0xCC
-            else -> b in 1..Var.LAST_VALID || b == 0xAA || b == 0xFF || b in ALLOWED_TESTS
-        }
-    }
+    private val ALLOWED_TESTS = ActuatorTest.entries.map { it.code }.toSet()
 
     /** The firmware as a running program, with [sim] on its serial port and this object as the phone. */
-    private inner class Rig(val sim: SimEcu, warmBoot: Boolean = false) : AutoCloseable {
-        val frames = CopyOnWriteArrayList<BoxFrame>()
-        val wire = CopyOnWriteArrayList<Pair<Int, Int>>()     // baud, byte: everything the box sent the ECU
-        private val commands = ConcurrentLinkedQueue<ByteArray>()
-        @Volatile private var quit = false
-        private val proc: Process
-        private val pump: Thread
-
+    private inner class Rig(
+        val sim: SimEcu, warmBoot: Boolean = false, analog: (() -> Pair<Int?, Int?>)? = null, tell: Boolean = false,
+    ) : AutoCloseable {
+        val box: SimBox
         init {
-            val exe = hostProgram()
-            assumeTrue(exe != null, "box firmware not built: $whyNot")
-            proc = ProcessBuilder(listOfNotNull(exe!!.path, if (warmBoot) "--boot=warm" else null))
-                .redirectError(ProcessBuilder.Redirect.INHERIT).start()
-            pump = thread(isDaemon = true, name = "box-bridge") { runCatching { bridge() } }
+            assumeTrue(SimBox.program() != null, "box firmware not built: ${SimBox.whyNot}")
+            box = SimBox(sim, warmBoot, analog, tell)
         }
+        val frames get() = box.frames
+        val wire get() = box.wire
 
-        private fun bridge() {
-            val inp = DataInputStream(proc.inputStream.buffered())
-            val out = proc.outputStream
-            var baud = 1200
-            while (true) {
-                when (inp.readUnsignedByte().toChar()) {
-                    'B' -> { baud = if (inp.readUnsignedByte() == 0) 1200 else 7812; sim.setBaud(baud) }
-                    'W' -> { val b = inp.readUnsignedByte(); wire += baud to b; sim.write(byteArrayOf(b.toByte())) }
-                    'R' -> {
-                        val us = inp.readUnsignedByte() or (inp.readUnsignedByte() shl 8) or
-                            (inp.readUnsignedByte() shl 16) or (inp.readUnsignedByte() shl 24)
-                        val got = sim.read(1, maxOf(1, (us + 999) / 1000))
-                        out.write(if (got.isEmpty()) byteArrayOf(0, 0) else byteArrayOf(1, got[0])); out.flush()
-                    }
-                    'P' -> sim.purge()
-                    'N' -> {
-                        val f = ByteArray(inp.readUnsignedByte()); inp.readFully(f)
-                        assertTrue(f.size <= BoxLink.MAX_FRAME, "frame of ${f.size} bytes")
-                        BoxLink.parse(f)?.let { frames += it } ?: fail("box sent a frame the app cannot read: ${f.hex()}")
-                    }
-                    'Q' -> {
-                        val c = if (quit) null else commands.poll()
-                        when {
-                            quit -> out.write(0xFF)
-                            c == null -> out.write(0)
-                            else -> { out.write(c.size); out.write(c) }
-                        }
-                        out.flush()
-                    }
-                    else -> fail("bridge out of step")
-                }
-            }
-        }
-
-        fun send(command: ByteArray) { commands += command }
+        fun send(command: ByteArray) = box.send(command)
 
         fun awaitCommandsTaken(timeoutMs: Long) {
             val deadline = System.nanoTime() + timeoutMs * 1_000_000
-            while (commands.isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(20)
-            assertTrue(commands.isEmpty(), "the box left ${commands.size} commands unread")
+            while (box.commandsWaiting > 0 && System.nanoTime() < deadline) Thread.sleep(20)
+            assertEquals(0, box.commandsWaiting, "commands the box left unread")
         }
 
         fun <T : Any> await(what: String, timeoutMs: Long = 6_000, from: Int = 0, find: (List<BoxFrame>) -> T?): T {
@@ -146,13 +66,11 @@ class BoxFirmwareTest {
 
         /** Stops the firmware and checks what it did to the line over its whole life. */
         override fun close() {
-            quit = true
-            if (!proc.waitFor(5, TimeUnit.SECONDS)) proc.destroyForcibly()
-            pump.join(1000)
-            val bad = wire.firstOrNull { !mayBeSent(it.first, it.second) }
-            assertNull(bad, "the box sent ${bad?.second?.hex2()}h at ${bad?.first} baud")
+            val exit = box.stop()
+            assertNull(box.lineFault())
             assertFalse(wire.any { it.second == 0x8E || it.second == 0x8F })
-            if (proc.isAlive.not()) assertEquals(0, proc.exitValue(), "firmware exit code (3 = its own guard had to stop a byte)")
+            assertTrue(box.unread.isEmpty(), "frames the app could not read: ${box.unread}")
+            assertEquals(0, exit, "firmware exit code (3 = its own guard had to stop a byte)")
         }
     }
 
@@ -160,8 +78,8 @@ class BoxFirmwareTest {
         SimEcu(lineEcho = true, testTimeScale = scale, tickMs = tickMs).also { it.engineRunning = true }
 
     @Test fun selfTestPasses() {
-        val exe = hostProgram()
-        assumeTrue(exe != null, "box firmware not built: $whyNot")
+        val exe = SimBox.program()
+        assumeTrue(exe != null, "box firmware not built: ${SimBox.whyNot}")
         val p = ProcessBuilder(exe!!.path, "--selftest").redirectErrorStream(true).start()
         val said = p.inputStream.bufferedReader().readText()
         assertEquals(0, p.waitFor(), said)
@@ -381,6 +299,87 @@ class BoxFirmwareTest {
             val rate = (samples.size - 1) / (seconds.last() - seconds.first())
             println("Box against the ticking simulator: ${stats.meanPeriodUs} us a request (max ${stats.maxPeriodUs}), %.1f samples a second".format(rate))
             assertTrue(rate in 23.0..31.0, "%.1f samples a second".format(rate))
+        }
+    }
+
+    @Test fun sendsWidebandVoltagesJustAheadOfTheSampleTheyBelongTo() {
+        val sim = idlingSim()
+        sim.powerOn()
+        Rig(sim, analog = { 2500 to null }).use { rig ->
+            rig.awaitPolling()
+            rig.await("samples") { fs -> fs.filterIsInstance<BoxFrame.Sample>().takeIf { it.size >= 20 } }
+            val fs = rig.frames.toList()
+            val samples = fs.withIndex().filter { it.value is BoxFrame.Sample }
+            for ((i, f) in samples) {
+                val a = fs[i - 1] as? BoxFrame.Analog ?: fail("no wideband frame ahead of sample ${(f as BoxFrame.Sample).seq}")
+                assertEquals((f as BoxFrame.Sample).seq, a.seq)
+                assertEquals(2.5, a.volts(0))
+                assertNull(a.volts(1))
+            }
+        }
+    }
+
+    @Test fun keepsACalibrationAndUsesItForThePageAndTheAimStream() {
+        val sim = idlingSim()
+        sim.powerOn()
+        Rig(sim, analog = { 2500 to 300 }, tell = true).use { rig ->
+            rig.awaitPolling()
+            rig.send(BoxLink.setCal(0, WidebandCal.AEM_X))
+            val cal = rig.await("calibration") { fs -> fs.filterIsInstance<BoxFrame.Calibration>().lastOrNull() }
+            assertEquals(listOf(500, 580, 4500, 1228), cal.channels[0])
+            assertEquals(listOf(0, 0, 0, 0), cal.channels[1])
+            Thread.sleep(400)
+            // channel 1: 2.5 V on the AEM line is lambda 0.904. Channel 2 has volts but no calibration.
+            val line = rig.box.pageLines.last().split(",")
+            assertEquals(15, line.size, rig.box.pageLines.last())
+            assertEquals("0.904", line[11]); assertEquals("", line[12]); assertEquals("2.500", line[13]); assertEquals("0.300", line[14])
+            assertTrue(line[1].toInt() in 1000..1200, "rpm ${line[1]}")
+            assertEquals("760", line[8])
+            assertEquals(0.904, WidebandCal.AEM_X.lambda(2.5)!!, 0.0006)
+            // the AiM stream: rates as AiM lists them, lambda among them, each packet summed correctly
+            val aim = rig.box.aimSecond
+            for (p in aim) {
+                assertEquals(0xA3, p[1].toInt() and 0xFF)
+                assertEquals((p[0] + p[1] + p[2] + p[3]) and 0xFF, p[4].toInt() and 0xFF)
+            }
+            fun value(p: ByteArray) = (p[2].toInt() and 0xFF shl 8) or (p[3].toInt() and 0xFF)
+            val by = aim.groupBy { it[0].toInt() and 0xFF }
+            assertEquals(mapOf(1 to 10, 45 to 10, 105 to 10, 33 to 5, 17 to 2, 97 to 2), by.mapValues { it.value.size })
+            assertTrue(by.getValue(105).all { value(it) == 904 })
+            assertTrue(by.getValue(1).all { value(it) in 1000..1200 })
+            // outside the calibrated span the controller is saying "not ready": no lambda, and none for the AiM
+            rig.send(BoxLink.setCal(1, WidebandCal.AEM_X))
+            rig.await("second calibration") { fs -> fs.filterIsInstance<BoxFrame.Calibration>().lastOrNull { it.channels[1][0] == 500 } }
+            Thread.sleep(300)
+            assertEquals("", rig.box.pageLines.last().split(",")[12])
+            assertNull(WidebandCal.AEM_X.lambda(0.3))
+        }
+    }
+
+    @Test fun scalesValuesAsTheAppDoes() {
+        val exe = SimBox.program()
+        assumeTrue(exe != null, "box firmware not built: ${SimBox.whyNot}")
+        val p = ProcessBuilder(exe!!.path, "--scale").redirectErrorStream(true).start()
+        val rows = p.inputStream.bufferedReader().readLines().map { it.split(" ") }
+        assertEquals(0, p.waitFor())
+        val lookup = MapTables.defaultLookup()
+        val bytes = rows.filter { it[0] == "B" }
+        assertEquals(256, bytes.size)
+        for (r in bytes) {
+            val raw = r[1].toInt()
+            assertEquals(lookup[raw], r[2].toInt(), "throttle words at $raw")
+            assertEquals(lookup[raw] / MapTables.WORDS_PER_DEGREE, r[3].toInt() / 10.0, 0.0501, "throttle degrees at $raw")
+            assertEquals(Scale.temp(raw), r[4].toInt(), "temperature at $raw")
+            assertEquals(Scale.battery(raw), r[5].toInt() / 1000.0, 0.0006, "battery at $raw")
+            assertEquals(Scale.baro(raw), r[6].toInt(), "barometer at $raw")
+            assertEquals(Scale.advance(raw), r[7].toInt() / 10.0, 1e-9, "advance at $raw")
+        }
+        val words = rows.filter { it[0] == "W" }
+        assertTrue(words.size > 600)
+        for (r in words) {
+            val w = r[1].toInt()
+            assertEquals(Scale.rpm(w), r[2].toInt(), "rpm for word $w")
+            assertEquals(Scale.injectorMs(w), r[3].toInt() / 1000.0, 1e-9, "injector time for word $w")
         }
     }
 

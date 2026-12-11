@@ -43,8 +43,10 @@ constexpr uint32_t ECHO_TIMEOUT_US = 10000;
 // ---- frames, box to phone. Every frame fits the 20 bytes an unnegotiated BLE link carries.
 namespace frame {
 constexpr uint8_t SAMPLE = 0x01, STATUS = 0x02, VARS = 0x03, TEST = 0x04, STATS = 0x05, NAK = 0x06;
+constexpr uint8_t WIDEBAND = 0x07;   // wideband voltages for the SAMPLE with the same sequence number
+constexpr uint8_t CAL = 0x08;      // the wideband calibration the box holds
 // phone to box
-constexpr uint8_t HELLO = 0x10, READ_VARS = 0x11, RUN_TEST = 0x12, CANCEL_TEST = 0x13;
+constexpr uint8_t HELLO = 0x10, READ_VARS = 0x11, RUN_TEST = 0x12, CANCEL_TEST = 0x13, SET_CAL = 0x14;
 constexpr uint8_t MAX_LEN = 20;
 constexpr uint8_t PROTOCOL_VERSION = 1;
 constexpr uint8_t VARS_PER_FRAME = 8;

@@ -2,6 +2,7 @@
 // and Bluetooth; the host build implements them over a pipe to the simulated ECU.
 #pragma once
 #include <stdint.h>
+#include "m16_scale.h"
 
 namespace m16 {
 
@@ -23,7 +24,26 @@ struct Link {
     virtual void send(const uint8_t* frame, uint8_t len) = 0;
     virtual uint8_t poll(uint8_t* frame, uint8_t cap) = 0;   // a waiting command, or 0
     virtual uint8_t dropped() { return 0; }                  // frames dropped since the last call
+    /** The latest readings in one piece, for outputs that want values and not frames (wifi page, AiM). */
+    virtual void latest(const Snapshot&) {}
     virtual ~Link() {}
+};
+
+/**
+ * Wideband controllers' analogue outputs, logged beside the ECU's values and never sent to it.
+ * Must return at once with the most recent conversion: the ECU loop cannot wait for an ADC.
+ */
+struct Analog {
+    /** Millivolts at each controller's output. Returns a bit per channel that has a fresh reading. */
+    virtual uint8_t read(int16_t mv[2]) = 0;
+    virtual ~Analog() {}
+};
+
+/** Somewhere to keep the wideband calibration across power cycles. */
+struct Store {
+    virtual bool load(Cal cal[2]) = 0;
+    virtual void save(const Cal cal[2]) = 0;
+    virtual ~Store() {}
 };
 
 }  // namespace m16

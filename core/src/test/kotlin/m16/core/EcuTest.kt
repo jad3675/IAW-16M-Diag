@@ -569,11 +569,11 @@ class EcuTest {
         assertTrue(BaroCheck.verdict(680, null, false).contains("no barometer"))
         assertTrue(BaroCheck.verdict(680, null, true).startsWith("Waiting"))
         assertEquals("phone 737, ECU 57 lower", BaroCheck.brief(680, 736.6))
-        // the phone's pressure is the last column of a row, and empty when the phone has no sensor
+        // the phone's pressure has its own column, empty when the phone has no sensor
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,,"))
-        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,,,,,,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,,,,,,"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
         assertTrue(CsvLog.HEADER.contains(",phone_baro_mmhg"))
     }
@@ -607,11 +607,11 @@ class EcuTest {
         assertEquals(0.064, MixtureScrew(0x60, 0, true, 0x80, true, 0x20).trimMs(3662), 1e-3)   // twice the knee: half
         assertEquals(0.0, MixtureScrew(0x60, 0, true, 0x80, false, 0x20).trimMs(), 1e-9)       // chip has it switched off
         assertTrue(MixtureScrew(0x60, 0, true, 0x80, true, 0x20).describe().contains("adds 0.128 ms"))
-        // the position is the last column of a log row, empty from a stock chip
+        // the position has its own column in a log row, empty from a stock chip
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227"))
-        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw"))
+        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227,,,,"))
+        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw,lambda_1,lambda_2,wb1_v,wb2_v"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
     }
 

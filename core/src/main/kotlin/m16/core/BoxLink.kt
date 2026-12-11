@@ -28,6 +28,9 @@ object BoxLink {
     private const val TEST = 0x04
     private const val STATS = 0x05
     private const val NAK = 0x06
+    private const val ANALOG = 0x07
+    private const val CAL = 0x08
+    private const val SET_CAL = 0x14
     private const val HELLO = 0x10
     private const val READ_VARS = 0x11
     private const val RUN_TEST = 0x12
@@ -50,6 +53,14 @@ object BoxLink {
     fun runTest(test: ActuatorTest): ByteArray = byteArrayOf(RUN_TEST.toByte(), test.code.toByte())
 
     fun cancelTest(): ByteArray = byteArrayOf(CANCEL_TEST.toByte())
+
+    /** The wideband calibration for channel 0 or 1; null clears it. The box answers with [BoxFrame.Calibration]. */
+    fun setCal(channel: Int, cal: WidebandCal?): ByteArray {
+        require(channel in 0..1)
+        fun w(v: Double) = Math.round(v * 1000).toInt().coerceIn(0, 0xFFFF).let { listOf(it.toByte(), (it shr 8).toByte()) }
+        val body = if (cal == null) List(8) { 0.toByte() } else w(cal.v1) + w(cal.lambda1) + w(cal.v2) + w(cal.lambda2)
+        return byteArrayOf(SET_CAL.toByte(), channel.toByte()) + body
+    }
 
     // ---------------------------------------------------------------- box to phone
 
@@ -88,6 +99,10 @@ object BoxLink {
             NAK -> if (f.size < 4) null else BoxFrame.Nak(
                 command = u8(1), arg = u8(2), reason = BoxNak.entries.firstOrNull { it.code == u8(3) } ?: BoxNak.UNKNOWN,
             )
+            ANALOG -> if (f.size < 8) null else BoxFrame.Analog(
+                seq = u16(1), mv1 = u16(3).toShort().toInt(), mv2 = u16(5).toShort().toInt(), valid = u8(7),
+            )
+            CAL -> if (f.size < 17) null else BoxFrame.Calibration((0..1).map { ch -> (0..3).map { u16(1 + 8 * ch + 2 * it) } })
             else -> null
         }
     }
@@ -141,6 +156,17 @@ sealed class BoxFrame {
     ) : BoxFrame()
 
     data class Nak(val command: Int, val arg: Int, val reason: BoxNak) : BoxFrame()
+
+    /**
+     * The wideband controllers' outputs in millivolts, sent just ahead of the [Sample] with the
+     * same [seq]. Bit 0 and bit 1 of [valid] say which channels have a fresh reading.
+     */
+    data class Analog(val seq: Int, val mv1: Int, val mv2: Int, val valid: Int) : BoxFrame() {
+        fun volts(channel: Int): Double? = if (valid shr channel and 1 == 0) null else (if (channel == 0) mv1 else mv2) / 1000.0
+    }
+
+    /** The calibration the box holds for each channel: mV, lambda x 1000, mV, lambda x 1000. All zero is none. */
+    data class Calibration(val channels: List<List<Int>>) : BoxFrame()
 }
 
 /**

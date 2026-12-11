@@ -15,7 +15,7 @@ Version 1. The box's end is `box/firmware/lib/m16box/m16_proto.h`; the phone's e
 - **Multi-byte values are little-endian.**
 - **Reading is open, commanding is not.** Anyone in range can subscribe to the stream and watch
   engine speed. Writing a command (which includes running the fuel pump and firing the coils)
-  needs a phone paired with the box's six-digit passkey. The box makes the passkey on first boot,
+  or setting a calibration, needs a phone paired with the box's six-digit passkey. The box makes the passkey on first boot,
   keeps it, and prints it on its USB log. Holding the BOOT button for five seconds forgets all
   paired phones and makes a new one.
 - The box asks for a 15 to 30 ms connection interval. The phone decides. On Android,
@@ -102,6 +102,27 @@ Every thousand requests, about every four seconds.
 | 9 | 1 | Frames the box dropped because the radio could not keep up |
 | 10 | 2 | Samples sent |
 
+### 07 WIDEBAND, 8 bytes
+
+Sent just ahead of each SAMPLE when the box has a wideband ADC, carrying the same sequence number.
+
+| Offset | Size | |
+|---|---|---|
+| 0 | 1 | `07` |
+| 1 | 2 | Sequence number of the SAMPLE that follows |
+| 3 | 2 | Input 1, millivolts at the controller's output, signed |
+| 5 | 2 | Input 2 |
+| 7 | 1 | Bit 0, bit 1: that input has a reading no more than 150 ms old |
+
+Volts, not lambda: the app applies its own calibration, so a log can be re-read if a calibration
+turns out wrong. A sample whose WIDEBAND frame was lost simply has no wideband columns.
+
+### 08 CAL, 17 bytes
+
+The calibration the box holds, sent in answer to HELLO and SET_CAL. Eight bytes for each input:
+millivolts, lambda × 1000, millivolts, lambda × 1000. All zero means none. The box uses it for the
+wifi page and the AiM stream; lambda is only given between the two voltages, with 25 mV of slack.
+
 ### 06 NAK, 4 bytes
 
 | Offset | Size | |
@@ -115,14 +136,14 @@ Every thousand requests, about every four seconds.
 
 | Frame | Bytes | |
 |---|---|---|
-| HELLO | `10` | Send a STATUS now. |
+| HELLO | `10` | Send a STATUS and a CAL now. |
 | READ_VARS | `11`, tag, 1 to 16 request codes | Each code must be `01` to `30`. Answered with VARS carrying the tag (1 to 255). Faults, the part number and the mixture screw readout are all read this way. |
 | RUN_TEST | `12`, test code | Only `80 81 82 83 84 86 87`. Anything else, 8E and 8F included, gets NAK "not allowed" and nothing is sent to the ECU. |
 | CANCEL_TEST | `13` | Stops a running test. |
+| SET_CAL | `14`, input (0 or 1), mV, lambda × 1000, mV, lambda × 1000 | Sets and stores one input's calibration. All zero clears it. Answered with CAL. |
 
 One command is taken per sample, so a 16-value read puts a gap of about 70 ms in the stream.
 
 ## Changes
 
 A phone should check the link version in STATUS and ignore frame types it does not know.
-Wideband readings will arrive as a new frame type, not as a change to SAMPLE.

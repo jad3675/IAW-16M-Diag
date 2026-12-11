@@ -1,32 +1,46 @@
 // Daughter box for the IAW 1.6M: ESP32 glue around the protocol engine in lib/m16box.
 //
-//   UART2  <->  L9637D  <->  K-line on the bike's 3-pin diagnostic plug
+//   UART2   <->  L9637D  <->  K-line on the bike's 3-pin diagnostic plug
+//   I2C      ->  ADS1115  <-  two wideband controllers' 0 to 5 V outputs (logged, never sent to the ECU)
+//   UART1    ->  RS-232 driver  ->  AiM logger, in AiM's PROT_UART format
 //   Bluetooth LE  <->  the 16M Diag app
+//   Wifi access point with one web page, for a phone with no app. Off until the BOOT button is pressed.
 //
-// The ECU conversation runs in its own task on the second core and never waits for the radio:
-// frames for the phone go through a queue and are dropped, and counted, if the queue is full.
-// Wiring is in box/docs/hardware.md, the Bluetooth link in box/docs/link.md.
+// The ECU conversation runs in its own task on the second core and never waits for anything else:
+// frames for the phone and readings for the page go through queues and are dropped, and counted,
+// if a queue is full. Wiring is in box/docs/hardware.md, the Bluetooth link in box/docs/link.md.
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <Wire.h>
 
 #include "driver/uart.h"
 #include "esp_mac.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 
+#include "m16_aim.h"
 #include "m16_box.h"
+#include "m16_text.h"
+
+extern const char pageStart[] asm("_binary_web_index_html_start");
+extern const char pageEnd[] asm("_binary_web_index_html_end");
 
 namespace {
 
-constexpr uint8_t FW_MAJOR = 0, FW_MINOR = 1;
+constexpr uint8_t FW_MAJOR = 0, FW_MINOR = 2;
 
 // ---- pins (ESP32-DevKitC, WROOM-32E)
 constexpr int PIN_K_TX = 17;      // to L9637D pin 4 (TX)
 constexpr int PIN_K_RX = 16;      // from L9637D pin 1 (RX)
+constexpr int PIN_SDA = 21;       // ADS1115
+constexpr int PIN_SCL = 22;
+constexpr int PIN_AIM_TX = 25;    // to the RS-232 driver's logic input
 constexpr int PIN_LED = 27;       // status LED to ground through 1 k
-constexpr int PIN_BUTTON = 0;     // the board's BOOT button: hold five seconds to forget paired phones
+constexpr int PIN_BUTTON = 0;     // the board's BOOT button
 constexpr uart_port_t K_UART = UART_NUM_2;
+constexpr uart_port_t AIM_UART = UART_NUM_1;
 
 const char* SERVICE_UUID = "e4d29d50-f45e-4ff9-a9b4-48d164aeaef1";
 const char* STREAM_UUID = "e873a841-807e-4e93-8097-3bfb1b59e83a";
@@ -37,11 +51,17 @@ struct Frame {
     uint8_t data[m16::frame::MAX_LEN];
 };
 
-QueueHandle_t toPhone, fromPhone;
+QueueHandle_t toPhone, fromPhone, toPage;
 volatile uint8_t droppedFrames = 0;
 volatile bool phoneConnected = false;
+volatile bool pageWatched = false;
+volatile bool wifiOn = false;
 volatile m16::State shownState = m16::State::Boot;
 NimBLECharacteristic* stream = nullptr;
+char boxName[20];
+
+portMUX_TYPE latestLock = portMUX_INITIALIZER_UNLOCKED;
+m16::Snapshot latestSnapshot;
 
 // ------------------------------------------------------------ the K-line
 
@@ -79,6 +99,94 @@ struct KLine : m16::Port {
     void sleepMs(uint32_t ms) override { vTaskDelay(pdMS_TO_TICKS(ms)); }
 };
 
+// ------------------------------------------------------- the wideband ADC
+
+// ADS1115 at 3.3 V, address 48h (ADDR to ground). Each controller's output and its own ground go
+// to a differential pair through matched two-to-one dividers, so 0 to 5 V arrives as 0 to 2.5 V
+// and a difference between the controller's ground and the box's cancels.
+struct Wideband : m16::Analog {
+    static constexpr uint8_t ADDRESS = 0x48;
+    // start a conversion | input pair | +-4.096 V | single shot | 475 a second | comparator off
+    static constexpr uint16_t CONFIG[2] = {0x83C3 /* AIN0 - AIN1 */, 0xB3C3 /* AIN2 - AIN3 */};
+    volatile int16_t mv[2] = {0, 0};
+    volatile uint32_t atMs[2] = {0, 0};
+
+    uint8_t read(int16_t out[2]) override {
+        uint32_t now = millis();
+        uint8_t valid = 0;
+        for (int ch = 0; ch < 2; ch++) {
+            out[ch] = mv[ch];
+            if (atMs[ch] != 0 && now - atMs[ch] < 150) valid |= uint8_t(1 << ch);
+        }
+        return valid;
+    }
+
+    static bool writeConfig(uint16_t v) {
+        Wire.beginTransmission(ADDRESS);
+        Wire.write(0x01);
+        Wire.write(uint8_t(v >> 8));
+        Wire.write(uint8_t(v));
+        return Wire.endTransmission() == 0;
+    }
+    static bool readRegister(uint8_t reg, uint16_t& v) {
+        Wire.beginTransmission(ADDRESS);
+        Wire.write(reg);
+        if (Wire.endTransmission() != 0) return false;
+        if (Wire.requestFrom(ADDRESS, uint8_t(2)) != 2) return false;
+        v = uint16_t(Wire.read() << 8);
+        v |= uint16_t(Wire.read());
+        return true;
+    }
+
+    void run() {
+        Wire.begin(PIN_SDA, PIN_SCL, 400000);
+        bool said = false;
+        for (;;) {
+            bool ok = true;
+            for (int ch = 0; ch < 2 && ok; ch++) {
+                ok = writeConfig(CONFIG[ch]);
+                if (!ok) break;
+                vTaskDelay(pdMS_TO_TICKS(3));                    // a conversion takes 2.1 ms, 10% either way
+                uint16_t cfg = 0;
+                for (int tries = 0; tries < 4 && ok && !(cfg & 0x8000); tries++) {
+                    ok = readRegister(0x01, cfg);                // top bit set: finished
+                    if (ok && !(cfg & 0x8000)) vTaskDelay(1);
+                }
+                uint16_t raw = 0;
+                ok = ok && (cfg & 0x8000) && readRegister(0x00, raw);
+                if (ok) {
+                    // 125 uV a count at the pin, twice that at the controller: a quarter of a millivolt
+                    mv[ch] = int16_t(int16_t(raw) / 4);
+                    atMs[ch] = millis() | 1;
+                }
+            }
+            if (ok != said) {
+                said = ok;
+                Serial.println(ok ? "Wideband ADC found" : "No wideband ADC answering: wideband columns will be empty");
+            }
+            if (!ok) vTaskDelay(pdMS_TO_TICKS(1000));
+        }
+    }
+};
+constexpr uint16_t Wideband::CONFIG[2];
+
+struct CalStore : m16::Store {
+    bool load(m16::Cal cal[2]) override {
+        Preferences p;
+        p.begin("m16box", true);
+        bool ok = p.getBytes("cal", cal, 2 * sizeof(m16::Cal)) == 2 * sizeof(m16::Cal);
+        p.end();
+        if (!ok) { cal[0] = m16::Cal(); cal[1] = m16::Cal(); }
+        return ok;
+    }
+    void save(const m16::Cal cal[2]) override {
+        Preferences p;
+        p.begin("m16box", false);
+        p.putBytes("cal", cal, 2 * sizeof(m16::Cal));
+        p.end();
+    }
+};
+
 // -------------------------------------------------------------- the phone
 
 struct PhoneLink : m16::Link {
@@ -101,7 +209,20 @@ struct PhoneLink : m16::Link {
         droppedFrames = 0;
         return d;
     }
+    void latest(const m16::Snapshot& s) override {
+        portENTER_CRITICAL(&latestLock);
+        latestSnapshot = s;
+        portEXIT_CRITICAL(&latestLock);
+        if (pageWatched && s.polling) xQueueSend(toPage, &s, 0);     // full: the page misses a sample
+    }
 };
+
+m16::Snapshot snapshotNow() {
+    portENTER_CRITICAL(&latestLock);
+    m16::Snapshot s = latestSnapshot;
+    portEXIT_CRITICAL(&latestLock);
+    return s;
+}
 
 struct ServerEvents : NimBLEServerCallbacks {
     void onConnect(NimBLEServer* server, NimBLEConnInfo& info) override {
@@ -130,6 +251,8 @@ struct CommandEvents : NimBLECharacteristicCallbacks {
 
 KLine kline;
 PhoneLink phone;
+Wideband wideband;
+CalStore calStore;
 ServerEvents serverEvents;
 CommandEvents commandEvents;
 
@@ -147,13 +270,9 @@ uint32_t passkey(bool renew) {
 }
 
 void startBluetooth() {
-    uint8_t mac[6];
-    esp_read_mac(mac, ESP_MAC_BT);
-    char name[20];
-    snprintf(name, sizeof name, "16M Box %02X%02X", mac[4], mac[5]);
-    NimBLEDevice::init(name);
+    NimBLEDevice::init(boxName);
     // Reading the stream is open to anyone in range. Commands (variable reads, actuator tests,
-    // clearing faults) need a phone that has paired with the passkey.
+    // clearing faults, calibration) need a phone that has paired with the passkey.
     NimBLEDevice::setSecurityAuth(true, true, true);
     NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
     NimBLEDevice::setSecurityPasskey(passkey(false));
@@ -170,19 +289,23 @@ void startBluetooth() {
     NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
     adv->addServiceUUID(SERVICE_UUID);
     adv->enableScanResponse(true);
-    adv->setName(name);
+    adv->setName(boxName);
     adv->start();
-    Serial.printf("Bluetooth name \"%s\", pairing passkey %06u\n", name, unsigned(passkey(false)));
+    Serial.printf("Bluetooth name \"%s\", pairing passkey %06u\n", boxName, unsigned(passkey(false)));
+}
+
+const char* stateWords(m16::State s) {
+    static const char* const words[] = {"starting", "waiting for the ECU", "handshake", "polling", "running a test", "ECU lost", "line fault: the box cannot hear its own bytes"};
+    return uint8_t(s) < 7 ? words[uint8_t(s)] : "?";
 }
 
 /** What the box is doing, for someone at the USB port with no phone. */
 void describe(const Frame& f) {
     using namespace m16;
-    static const char* const states[] = {"boot", "listening for the ECU", "handshake", "polling", "test", "ECU lost", "LINE FAULT: cannot hear own bytes"};
     const uint8_t* d = f.data;
     switch (d[0]) {
         case frame::STATUS:
-            Serial.printf("[%5us] %s", unsigned(d[13] | d[14] << 8), d[1] < 7 ? states[d[1]] : "?");
+            Serial.printf("[%5us] %s", unsigned(d[13] | d[14] << 8), stateWords(State(d[1])));
             if (d[2] & status_flag::WAKE_SEEN)
                 Serial.printf(", announcement %02X %02X %02X %02X %02X %02X%s", d[6], d[7], d[8], d[9], d[10], d[11],
                               d[2] & status_flag::WAKE_CHECKSUM_BAD ? " (bad checksum)" : "");
@@ -198,6 +321,13 @@ void describe(const Frame& f) {
             break;
         case frame::NAK:
             Serial.printf("refused command %02Xh (argument %02Xh), reason %u\n", d[1], d[2], d[3]);
+            break;
+        case frame::CAL:
+            for (int ch = 0; ch < 2; ch++) {
+                const uint8_t* p = d + 1 + 8 * ch;
+                Serial.printf("wideband %d calibration: %u mV = %u, %u mV = %u (lambda x 1000)\n", ch + 1,
+                              unsigned(p[0] | p[1] << 8), unsigned(p[2] | p[3] << 8), unsigned(p[4] | p[5] << 8), unsigned(p[6] | p[7] << 8));
+            }
             break;
         default:
             break;
@@ -218,11 +348,113 @@ void phoneTask(void*) {
     }
 }
 
+// ------------------------------------------------------------- AiM output
+
+void aimTask(void*) {
+    uart_config_t cfg = {};
+    cfg.baud_rate = 19200;
+    cfg.data_bits = UART_DATA_8_BITS;
+    cfg.parity = UART_PARITY_DISABLE;
+    cfg.stop_bits = UART_STOP_BITS_1;
+    cfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    cfg.source_clk = UART_SCLK_DEFAULT;
+    uart_driver_install(AIM_UART, 256, 0, 0, nullptr, 0);
+    uart_param_config(AIM_UART, &cfg);
+    uart_set_pin(AIM_UART, PIN_AIM_TX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    TickType_t wake = xTaskGetTickCount();
+    uint8_t tick = 0;
+    for (;;) {
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(10));
+        uint8_t packet[5];
+        if (m16::aim::tick(tick, snapshotNow(), packet)) uart_write_bytes(AIM_UART, packet, sizeof packet);
+        tick = uint8_t((tick + 1) % 100);
+    }
+}
+
+// ----------------------------------------------------------- the wifi page
+
+void sendPage(WiFiClient& c) {
+    size_t len = size_t(pageEnd - pageStart);
+    while (len > 0 && pageStart[len - 1] == 0) len--;       // the embedding adds a terminator
+    c.printf("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %u\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n", unsigned(len));
+    c.write(reinterpret_cast<const uint8_t*>(pageStart), len);
+}
+
+void webTask(void*) {
+    WiFiServer server(80);
+    WiFiClient watchers[2];
+    bool listening = false;
+    uint32_t lastStatus = 0;
+    for (;;) {
+        if (!wifiOn) {
+            if (listening) {
+                for (WiFiClient& w : watchers) w.stop();
+                server.end();
+                WiFi.softAPdisconnect(true);
+                WiFi.mode(WIFI_OFF);
+                listening = false;
+                pageWatched = false;
+                Serial.println("Wifi page off");
+            }
+            vTaskDelay(pdMS_TO_TICKS(200));
+            continue;
+        }
+        if (!listening) {
+            char password[16];
+            snprintf(password, sizeof password, "16m-%06u", unsigned(passkey(false)));
+            WiFi.mode(WIFI_AP);
+            WiFi.softAP(boxName, password);
+            server.begin();
+            listening = true;
+            Serial.printf("Wifi page on: join \"%s\" with password %s and open http://%s/\n", boxName, password, WiFi.softAPIP().toString().c_str());
+        }
+
+        WiFiClient c = server.accept();
+        if (c) {
+            c.setTimeout(1);
+            String request = c.readStringUntil('\n');
+            if (request.startsWith("GET /events")) {
+                c.print("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nretry: 2000\n\n");
+                int slot = watchers[0].connected() ? 1 : 0;
+                watchers[slot].stop();                       // a third viewer takes the second one's place
+                watchers[slot] = c;
+                lastStatus = 0;
+            } else if (request.startsWith("GET / ")) {
+                sendPage(c);
+                c.stop();
+            } else {
+                c.print("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                c.stop();
+            }
+        }
+
+        bool watched = false;
+        for (WiFiClient& w : watchers) watched = watched || w.connected();
+        pageWatched = watched;
+
+        m16::Snapshot s;
+        char line[200] = "data: ";
+        while (xQueueReceive(toPage, &s, 0) == pdTRUE) {
+            size_t n = m16::text::line(s, line + 6, sizeof line - 8);
+            if (n == 0) continue;
+            line[6 + n] = '\n'; line[7 + n] = '\n';
+            for (WiFiClient& w : watchers) if (w.connected()) w.write(reinterpret_cast<const uint8_t*>(line), n + 8);
+        }
+        if (watched && millis() - lastStatus >= 1000) {
+            lastStatus = millis();
+            for (WiFiClient& w : watchers) if (w.connected()) w.printf("event: status\ndata: %s\n\n", stateWords(shownState));
+        }
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+}
+
+void widebandTask(void*) { wideband.run(); }
+
 void ecuTask(void*) {
     // After a plain power-up the ECU is starting too and is about to announce itself. After any
     // other restart it may still be in diagnostic mode, so look for that first.
     m16::Box::BootKind boot = esp_reset_reason() == ESP_RST_POWERON ? m16::Box::BootKind::PowerOn : m16::Box::BootKind::Warm;
-    static m16::Box box(kline, phone, boot, FW_MAJOR, FW_MINOR);
+    static m16::Box box(kline, phone, boot, FW_MAJOR, FW_MINOR, &wideband, &calStore);
     for (;;) box.step();
 }
 
@@ -231,16 +463,30 @@ void ecuTask(void*) {
 void setup() {
     // First thing, so as little of the ECU's announcement as possible is missed.
     kline.begin();
-    toPhone = xQueueCreate(96, sizeof(Frame));
+    toPhone = xQueueCreate(128, sizeof(Frame));
     fromPhone = xQueueCreate(8, sizeof(Frame));
+    toPage = xQueueCreate(32, sizeof(m16::Snapshot));
     xTaskCreatePinnedToCore(ecuTask, "ecu", 4096, nullptr, 10, nullptr, 1);
 
     pinMode(PIN_LED, OUTPUT);
     pinMode(PIN_BUTTON, INPUT_PULLUP);
     Serial.begin(115200);
     Serial.printf("\n16M daughter box, firmware %u.%u, link protocol %u\n", FW_MAJOR, FW_MINOR, m16::frame::PROTOCOL_VERSION);
+
+    uint8_t mac[6];
+    esp_read_mac(mac, ESP_MAC_BT);
+    snprintf(boxName, sizeof boxName, "16M Box %02X%02X", mac[4], mac[5]);
+    Preferences prefs;
+    prefs.begin("m16box", true);
+    wifiOn = prefs.getBool("wifi", false);
+    prefs.end();
+
     startBluetooth();
     xTaskCreatePinnedToCore(phoneTask, "phone", 4096, nullptr, 2, nullptr, 0);
+    xTaskCreatePinnedToCore(widebandTask, "wideband", 3072, nullptr, 3, nullptr, 0);
+    xTaskCreatePinnedToCore(aimTask, "aim", 3072, nullptr, 4, nullptr, 0);
+    xTaskCreatePinnedToCore(webTask, "web", 6144, nullptr, 1, nullptr, 0);
+    if (!wifiOn) Serial.println("Wifi page off. A short press of BOOT turns it on.");
 }
 
 void loop() {
@@ -254,17 +500,25 @@ void loop() {
     }
     digitalWrite(PIN_LED, on);
 
-    // BOOT held for five seconds: forget every paired phone and make a new passkey.
+    // BOOT: a short press turns the wifi page on or off, and the choice is kept. Held for five
+    // seconds it forgets every paired phone and makes a new passkey.
     static uint32_t heldSince = 0;
     if (digitalRead(PIN_BUTTON) == LOW) {
-        if (heldSince == 0) heldSince = now;
+        if (heldSince == 0) heldSince = now | 1;
         if (now - heldSince > 5000) {
             NimBLEDevice::deleteAllBonds();
             Serial.printf("Paired phones forgotten. New passkey %06u. Restarting.\n", unsigned(passkey(true)));
             delay(200);
             ESP.restart();
         }
-    } else {
+    } else if (heldSince != 0) {
+        if (now - heldSince > 50 && now - heldSince < 1500) {
+            wifiOn = !wifiOn;
+            Preferences prefs;
+            prefs.begin("m16box", false);
+            prefs.putBool("wifi", wifiOn);
+            prefs.end();
+        }
         heldSince = 0;
     }
     delay(20);

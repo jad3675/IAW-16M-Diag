@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -78,6 +79,7 @@ import m16.core.Fault
 import m16.core.LiveData
 import m16.core.MapGrid
 import m16.core.Scale
+import m16.core.WidebandCal
 import m16.core.hex2
 
 private val Red = Color(0xFFE5342A)
@@ -98,7 +100,8 @@ private val colors = darkColorScheme(
 )
 
 @Composable
-fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShareFile: (LogFile, Boolean) -> Unit, onLoadChip: () -> Unit) {
+fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShareFile: (LogFile, Boolean) -> Unit, onLoadChip: () -> Unit,
+        onConnectBox: () -> Unit = {}) {
     val ui by vm.ui.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     MaterialTheme(colorScheme = colors) {
@@ -125,7 +128,7 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
             },
         ) { pad ->
             Column(Modifier.fillMaxSize().padding(pad)) {
-                ConnectionBar(ui, vm)
+                ConnectionBar(ui, vm, onConnectBox)
                 ui.update?.let { UpdateBar(it, vm::skipUpdate) }
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {
@@ -157,7 +160,7 @@ private fun UpdateBar(version: String, onSkip: () -> Unit) {
 }
 
 @Composable
-private fun ConnectionBar(ui: Ui, vm: DiagViewModel) {
+private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit) {
     Surface(color = Panel, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -173,7 +176,8 @@ private fun ConnectionBar(ui: Ui, vm: DiagViewModel) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (ui.conn == Conn.DISCONNECTED) {
-                    Button(onClick = vm::connectUsb) { Text("Connect") }
+                    Button(onClick = vm::connectUsb) { Text("Cable") }
+                    Button(onClick = onConnectBox) { Text("Box") }
                 } else {
                     OutlinedButton(onClick = vm::disconnect) { Text(if (ui.conn == Conn.CONNECTING) "Cancel" else "Disconnect") }
                 }
@@ -215,8 +219,9 @@ private fun LiveScreen(ui: Ui, onHold: () -> Unit) {
         if (d == null) {
             Hint(
                 if (ui.conn == Conn.DISCONNECTED)
-                    "Plug the K-line cable into the phone and the bike, clip it to the battery, then tap Connect. " +
-                        "If the ECU does not answer straight away you will be asked to cycle the ignition."
+                    "Plug the K-line cable into the phone and the bike, clip it to the battery, then tap Cable. " +
+                        "If the ECU does not answer straight away you will be asked to cycle the ignition.\n\n" +
+                        "With a daughter box on the bike, switch the ignition on and tap Box."
                 else "Waiting for the ECU"
             )
             return@Column
@@ -251,6 +256,10 @@ private fun LiveScreen(ui: Ui, onHold: () -> Unit) {
                 sub = ui.phoneBaro?.let { m16.core.BaroCheck.brief(d.baroMmHg, it) } ?: "${d.baroMbar} mbar")
             Tile("Throttle offset", (d.tpsTrimRaw - 128).toString(), "", Modifier.weight(1f), sub = "raw ${d.tpsTrimRaw.hex2()}h, not the mixture screw")
         }
+        if (d.wb1Volts != null || d.wb2Volts != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LambdaTile("Lambda 1", d.lambda1, d.wb1Volts, ui.wideband[0], Modifier.weight(1f))
+            LambdaTile("Lambda 2", d.lambda2, d.wb2Volts, ui.wideband[1], Modifier.weight(1f))
+        }
         Text(
             "ECU polled %.1f times/s   status byte %sh   crank sensor %s".format(ui.pollHz, d.fgstat.hex2(), if (d.crankSensorOk) "ok" else "not seen"),
             color = Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp),
@@ -260,6 +269,20 @@ private fun LiveScreen(ui: Ui, onHold: () -> Unit) {
             color = Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp),
         )
     }
+}
+
+/** A wideband reading. Volts are always shown, since they are what was measured; lambda needs a calibration. */
+@Composable
+private fun LambdaTile(label: String, lambda: Double?, volts: Double?, calibration: String?, modifier: Modifier) {
+    Tile(
+        label, lambda?.let { "%.2f".format(it) } ?: "-", "λ", modifier,
+        sub = when {
+            volts == null -> "no reading"
+            calibration == null -> "%.2f V, no calibration chosen".format(volts)
+            lambda == null -> "%.2f V, outside the controller's range".format(volts)
+            else -> "AFR %.1f, %.2f V".format(lambda * WidebandCal.AFR_STOICH, volts)
+        },
+    )
 }
 
 @Composable
@@ -650,6 +673,7 @@ private fun TestScreen(ui: Ui, vm: DiagViewModel) {
             }
         }
         if (on && turning) item { Text("Engine is turning. Stop it to enable the tests.", color = Amber, fontSize = 14.sp) }
+        item { WidebandCard(ui, vm) }
     }
     pending?.let { t ->
         AlertDialog(
@@ -722,5 +746,66 @@ private fun Info(k: String, v: String) {
     Row {
         Text(k, color = Dim, fontSize = 13.sp, modifier = Modifier.width(130.dp))
         Text(v, fontSize = 13.sp)
+    }
+}
+
+// ------------------------------------------------------------------- wideband
+
+/** Which controller is on each of the daughter box's two wideband inputs. */
+@Composable
+private fun WidebandCard(ui: Ui, vm: DiagViewModel) {
+    var custom by remember { mutableStateOf<Int?>(null) }
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Wideband", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Text(
+                "For a daughter box with a wideband controller wired to it. The readings are logged beside the ECU's; " +
+                    "nothing is sent to the ECU. Lambda only shows for an input with a controller chosen.",
+                color = Dim, fontSize = 13.sp,
+            )
+            for (ch in 0..1) {
+                Text("Input ${ch + 1}: ${ui.wideband[ch] ?: "off"}", fontSize = 14.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = { vm.setWidebandPreset(ch, null) }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Off", fontSize = 13.sp) }
+                    WidebandCal.PRESETS.forEachIndexed { i, p ->
+                        OutlinedButton(onClick = { vm.setWidebandPreset(ch, i) }, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                            Text(p.label.substringBefore(','), fontSize = 13.sp, maxLines = 1)
+                        }
+                    }
+                    OutlinedButton(onClick = { custom = ch }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("Other", fontSize = 13.sp) }
+                }
+            }
+        }
+    }
+    custom?.let { ch ->
+        var v1 by remember { mutableStateOf("0") }
+        var l1 by remember { mutableStateOf("") }
+        var v2 by remember { mutableStateOf("5") }
+        var l2 by remember { mutableStateOf("") }
+        val numbers = listOf(v1, l1, v2, l2).map { it.replace(',', '.').toDoubleOrNull() }
+        AlertDialog(
+            onDismissRequest = { custom = null },
+            title = { Text("Wideband input ${ch + 1}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Two points on the controller's analogue output, from its manual. Lambda, not AFR: divide a petrol AFR by 14.7.", fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(v1, { v1 = it }, Modifier.weight(1f), label = { Text("Volts") }, singleLine = true)
+                        OutlinedTextField(l1, { l1 = it }, Modifier.weight(1f), label = { Text("Lambda") }, singleLine = true)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(v2, { v2 = it }, Modifier.weight(1f), label = { Text("Volts") }, singleLine = true)
+                        OutlinedTextField(l2, { l2 = it }, Modifier.weight(1f), label = { Text("Lambda") }, singleLine = true)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = numbers.none { it == null }, onClick = {
+                    vm.setWidebandCustom(ch, numbers[0]!!, numbers[1]!!, numbers[2]!!, numbers[3]!!)
+                    custom = null
+                }) { Text("Use") }
+            },
+            dismissButton = { TextButton(onClick = { custom = null }) { Text("Back") } },
+        )
     }
 }

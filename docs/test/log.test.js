@@ -42,6 +42,21 @@ assert.strictEqual(L.summary(noGps).hasGps, false);
 const stopped = L.parse('time_s,rpm,tps_deg\n0,0,0\n0.1,0,0\n');
 assert.strictEqual(L.cells(stopped, L.GRIDS['916']).total, 0, 'a stopped engine fills no cells');
 
+// wideband lambda from a log made through the daughter box: averaged per cell, each channel on its own
+assert.deepStrictEqual(c.hasLambda, [false, false], 'the fixture ride has no wideband');
+assert(c.meanLambda1.every((v) => v !== v));
+const wb = L.parse('time_s,rpm,tps_raw,inj_ms,advance_deg,lambda_1,lambda_2\n' +
+  '0.0,3000,60,3.0,20,0.90,\n0.1,3000,60,3.0,20,0.94,\n0.2,3000,60,3.0,20,,\n0.3,6000,150,5.0,30,0.86,1.02\n');
+const wc = L.cells(wb, L.GRIDS['916']);
+assert.deepStrictEqual(wc.hasLambda, [true, true]);
+const low = wc.cellOf[0], high = wc.cellOf[3];
+assert(low >= 0 && high >= 0 && low !== high);
+assert(Math.abs(wc.meanLambda1[low] - 0.92) < 1e-9, 'a row without a reading is left out of the mean, not counted as zero');
+assert.strictEqual(wc.lambdaCount[0][low], 2);
+assert(wc.meanLambda2[low] !== wc.meanLambda2[low], 'no channel 2 readings in that cell');
+assert.strictEqual(wc.meanLambda2[high], 1.02);
+assert.strictEqual(wc.meanLambda1[high], 0.86);
+
 console.log('log.js: all checks pass');
 
 // height and gradient from the phone's barometer: the fixture climbs and falls 20 m around the lap

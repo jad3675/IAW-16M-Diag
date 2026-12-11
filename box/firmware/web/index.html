@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>16M Box</title>
+<style>
+  body { margin: 0; font: 16px -apple-system, Helvetica, Arial, sans-serif; background: #14161a; color: #e8e6e1; }
+  header { padding: 10px 14px; display: flex; justify-content: space-between; align-items: baseline; border-bottom: 1px solid #333; }
+  h1 { font-size: 17px; margin: 0; }
+  #state { font-size: 14px; color: #f0b429; }
+  #state.ok { color: #6fcf6f; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; padding: 10px; }
+  .g { background: #1e2127; border-radius: 8px; padding: 8px 10px; }
+  .g b { display: block; font-size: 12px; font-weight: normal; color: #9aa0a6; }
+  .g span { font-size: 30px; font-variant-numeric: tabular-nums; }
+  .g small { color: #9aa0a6; margin-left: 4px; }
+  footer { padding: 10px 14px; }
+  button { font: inherit; padding: 10px 16px; margin-right: 8px; border-radius: 8px; border: 0; background: #2f6fde; color: #fff; }
+  button.rec { background: #c0392b; }
+  button:disabled { background: #444; color: #888; }
+  p { color: #9aa0a6; font-size: 13px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<header><h1>16M Box</h1><span id="state">connecting</span></header>
+<main id="gauges"></main>
+<footer>
+  <button id="rec">Record</button><button id="save" disabled>Save log</button><span id="rows"></span>
+  <p>Readings come from the box, which polls the ECU itself. A log saved here opens in the 16M Diag log viewer.
+  This page cannot use the phone's GPS or motion sensors, because browsers only give those to pages served
+  securely, so logs from it have no road speed or track. Keep the screen awake while recording.</p>
+</footer>
+<script>
+// Everything that can be tested without a browser hangs off Box, and is loaded by web/page.test.js.
+var Box = (function () {
+  'use strict';
+  // The columns of a line from the box, as m16_text.h writes them.
+  var IN = ['time_s', 'rpm', 'tps_raw', 'tps_deg', 'inj_ms', 'advance_deg', 'water_c', 'air_c', 'baro_mmhg',
+    'battery_v', 'fgstat_hex', 'lambda_1', 'lambda_2', 'wb1_v', 'wb2_v'];
+  // The app's log columns. The ones the box cannot know are left empty.
+  var OUT = ['time_s', 'rpm', 'tps_raw', 'tps_deg', 'inj_ms', 'advance_deg', 'water_c', 'air_c', 'baro_mmhg',
+    'battery_v', 'fgstat_hex', 'rpm_cell', 'tps_cell', 'gps_kmh', 'rpm_per_kmh', 'gps_lat', 'gps_lon', 'gps_acc_m',
+    'accel_x', 'accel_y', 'accel_z', 'phone_baro_mmhg', 'mix_screw', 'baro_raw', 'lambda_1', 'lambda_2', 'wb1_v', 'wb2_v'];
+  var GAUGES = [
+    ['rpm', 'Engine speed', 'rpm', 0], ['tps_deg', 'Throttle', '°', 1], ['inj_ms', 'Injector', 'ms', 2],
+    ['advance_deg', 'Advance', '°', 1], ['lambda_1', 'Lambda 1', '', 3], ['lambda_2', 'Lambda 2', '', 3],
+    ['water_c', 'Water', '°C', 0], ['air_c', 'Air', '°C', 0], ['battery_v', 'Battery', 'V', 2],
+    ['baro_mmhg', 'Barometer', 'mmHg', 0]];
+
+  /** One line from the box as an object of strings by column name, or null if it is not a sample. */
+  function parse(line) {
+    var f = line.split(',');
+    if (f.length !== IN.length || !/^\d+\.\d{3}$/.test(f[0])) return null;
+    var o = {};
+    for (var i = 0; i < IN.length; i++) o[IN[i]] = f[i];
+    return o;
+  }
+
+  /** A row of the app's log. Time runs from the first row of the recording. */
+  function row(sample, t0) {
+    return OUT.map(function (name) {
+      if (name === 'time_s') return (parseFloat(sample.time_s) - t0).toFixed(3);
+      return sample[name] === undefined ? '' : sample[name];
+    }).join(',');
+  }
+
+  function csv(samples) {
+    if (!samples.length) return OUT.join(',') + '\n';
+    var t0 = parseFloat(samples[0].time_s);
+    return OUT.join(',') + '\n' + samples.map(function (s) { return row(s, t0); }).join('\n') + '\n';
+  }
+
+  /** Light smoothing so the digits can be read; a gap or an empty field passes straight through. */
+  function blend(prev, next, a) {
+    if (prev === null || isNaN(prev) || isNaN(next)) return next;
+    return prev + a * (next - prev);
+  }
+
+  function fileName(d) {
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return '16m_box_' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + '.csv';
+  }
+
+  return { IN: IN, OUT: OUT, GAUGES: GAUGES, parse: parse, row: row, csv: csv, blend: blend, fileName: fileName };
+})();
+
+if (typeof document !== 'undefined') (function () {
+  var shown = {}, smooth = {}, recording = null, last = 0;
+  var gauges = document.getElementById('gauges'), state = document.getElementById('state');
+  var rec = document.getElementById('rec'), save = document.getElementById('save'), rows = document.getElementById('rows');
+  Box.GAUGES.forEach(function (g) {
+    var d = document.createElement('div');
+    d.className = 'g';
+    d.innerHTML = '<b>' + g[1] + '</b><span>-</span><small>' + g[2] + '</small>';
+    gauges.appendChild(d);
+    shown[g[0]] = d.querySelector('span');
+    smooth[g[0]] = null;
+  });
+  function say(text, ok) { state.textContent = text; state.className = ok ? 'ok' : ''; }
+
+  var es = new EventSource('/events');
+  es.onmessage = function (e) {
+    var s = Box.parse(e.data);
+    if (!s) return;
+    last = Date.now();
+    if (recording) { recording.push(s); if (recording.length % 15 === 0) rows.textContent = recording.length + ' rows'; }
+    Box.GAUGES.forEach(function (g) {
+      var v = parseFloat(s[g[0]]);
+      smooth[g[0]] = Box.blend(smooth[g[0]], v, 0.25);
+    });
+  };
+  es.addEventListener('status', function (e) { say(e.data, e.data === 'polling'); });
+  es.onerror = function () { say('no link to the box', false); };
+  setInterval(function () {
+    var stale = Date.now() - last > 1500;
+    Box.GAUGES.forEach(function (g) {
+      var v = smooth[g[0]];
+      shown[g[0]].textContent = stale || v === null || isNaN(v) ? '-' : v.toFixed(g[3]);
+    });
+  }, 300);
+
+  rec.onclick = function () {
+    if (recording && !rec.classList.contains('rec')) recording = null;
+    if (!rec.classList.contains('rec')) {
+      recording = []; rec.textContent = 'Stop'; rec.classList.add('rec'); save.disabled = true; rows.textContent = '0 rows';
+    } else {
+      rec.textContent = 'Record'; rec.classList.remove('rec'); save.disabled = !recording.length;
+      rows.textContent = recording.length + ' rows, not saved yet';
+    }
+  };
+  save.onclick = function () {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([Box.csv(recording)], { type: 'text/csv' }));
+    a.download = Box.fileName(new Date());
+    document.body.appendChild(a); a.click(); a.remove();
+    rows.textContent = recording.length + ' rows saved';
+  };
+})();
+if (typeof module !== 'undefined') module.exports = Box;
+</script>
+</body>
+</html>

@@ -23,6 +23,9 @@ class MainActivity : ComponentActivity() {
     // Recording starts whatever the answer is. Without location there is simply no GPS speed in the log.
     private val permissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.startRecording() }
 
+    // The box is looked for whatever the answer is; without the permission the search says why it failed.
+    private val bluetoothPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { vm.connectBluetoothBox() }
+
     private val chipPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val name = runCatching {
@@ -41,11 +44,19 @@ class MainActivity : ComponentActivity() {
         vm.checkForUpdate()
         setContent {
             App(vm, onShareLog = ::shareLog, onRecord = ::toggleRecording, onShareFile = ::shareFile,
-                onLoadChip = { chipPicker.launch(arrayOf("*/*")) })
+                onLoadChip = { chipPicker.launch(arrayOf("*/*")) }, onConnectBox = ::connectBox)
         }
     }
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    /** Android 12 and later have Bluetooth permissions of their own; before that, scanning counts as location. */
+    private fun connectBox() {
+        val need = if (Build.VERSION.SDK_INT >= 31) listOf(Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT)
+        else listOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        val missing = need.filterNot(::granted)
+        if (missing.isEmpty()) vm.connectBluetoothBox() else bluetoothPermissions.launch(missing.toTypedArray())
+    }
 
     private fun toggleRecording() {
         if (vm.ui.value.rec != null) {

@@ -2,29 +2,28 @@
 
 A small ESP32 board that plugs into the bike's 3-pin diagnostic connector in place of the KKL
 cable. It holds the conversation with the ECU itself and passes the results on by radio, so the
-phone is no longer in the timing path and nothing hangs off its USB port.
+phone is no longer in the timing path and nothing hangs off its USB port. It can also log one or
+two wideband controllers beside the ECU's values, serve a web page to a phone with no app, and
+feed an AiM logger.
 
-**Status: designed and tested on a desk, not built.** Nothing here has been on real hardware. The
-protocol engine passes its tests against the simulated ECU and the ESP32 build compiles; the
-wiring has been checked against data sheets and nothing else.
+**Status: designed, written and tested on a desk. Not built.** Nothing here has been on real
+hardware. The protocol engine and both ends of the Bluetooth link pass their tests against the
+simulated ECU, and the ESP32 build compiles. The wiring has been checked against data sheets and
+nothing else. The parts of the firmware that touch hardware (UART, ADC, radio) and the app's
+Bluetooth code have never run.
 
 ## Where it stands
 
-First milestone: ECU to the Android app over Bluetooth LE, no wideband.
-
 | Piece | State |
 |---|---|
-| Wiring diagram and parts list | Done: [docs/hardware.md](docs/hardware.md) |
-| Bluetooth link definition | Done: [docs/link.md](docs/link.md) |
-| Protocol engine (announcement, handshake, polling, tests, 8E/8F refusal) | Done, tested against `SimEcu` |
-| ESP32 build (UART, Bluetooth, pairing, status LED) | Compiles. Never run |
-| App side: reading the box's frames (`BoxLink.kt` in `core/`) | Done, tested against the firmware |
-| App side: Bluetooth transport, and the screens using it beside the cable | Not started |
+| Wiring diagram and parts list | [docs/hardware.md](docs/hardware.md) |
+| Bluetooth link definition | [docs/link.md](docs/link.md) |
+| Protocol engine: announcement, handshake, polling, tests, 8E/8F refusal | Tested against `SimEcu` |
+| Wideband: two differential inputs, calibration held in the box | Engine and link tested; the ADC driver has never run |
+| AiM output, `PROT_UART` | Packets tested against AiM's document; never on a logger |
+| Wifi page | Page logic tested in Node, and a log saved from it opens in the viewer; never served from a board |
+| App: Box button, session through the box, lambda on the Live tab, in logs and by map cell | Tested through the real firmware built for the desktop; the Bluetooth layer itself has never run |
 | A box on a bench, then on the bike | Not started |
-
-Later, in this order: a wifi web page for phones with no app, a wideband controller's 0 to 5 V
-output through an external ADC (logged only, never fed to the ECU), serial output in AiM's
-published format for a Solo DL.
 
 ## What the firmware does
 
@@ -35,11 +34,16 @@ published format for a Solo DL.
   30 samples a second; the phone on the cable manages about 15.
 - **Does not depend on hearing the announcement.** If it boots too late to catch it, it handshakes
   anyway. If it restarts by itself, it first looks for an ECU still in diagnostic mode.
-- **Stamps each sample** with its own microsecond clock at the first reply of that sample.
-- **Sends raw ECU bytes**, not scaled values. What a byte means stays in `Model.kt`, in one place.
+- **Stamps each sample** with its own microsecond clock at the first reply of that sample. The app
+  uses that clock for row times, so radio delay does not smear a log.
+- **Sends raw ECU bytes** to the app, not scaled values. What a byte means stays in `Model.kt`.
+  For the page and the AiM stream the box has to scale for itself (`m16_scale.h`); a test checks
+  that file against the app's, value by value.
 - **Finds the ECU again** after a loss (cranking on a weak battery, kill switch) without being asked.
 - **Refuses 8Eh and 8Fh**, and every other test code the app does not list. See below.
 - **Will not ask for test mode while the engine is turning.** It reads the ECU's own status first.
+- **Logs wideband voltages and nothing more.** They ride beside each sample. Nothing about them
+  goes to the ECU.
 
 ### The line guard
 
@@ -59,18 +63,50 @@ them through. The tests then check the line itself: every byte that reaches the 
 with a phone sending random commands, is compared against an allow-list written separately in the
 test.
 
+## Using it
+
+**The app.** Ignition on, tap **Box**. The first time, Android asks for the box's six-digit
+passkey; it is printed on the box's USB log at start-up, so write it on the box when you build it.
+After that the app is the same as on the cable. On the desk the box gives it twice the sample rate.
+
+**Wideband.** On the app's Tests tab, choose the controller on each input: AEM X-Series, Innovate
+at its factory setting, or two points from any other controller's manual. The app sends the choice
+to the box, which keeps it for the page and the AiM stream. Lambda shows on the Live tab, goes
+into the log as `lambda_1` and `lambda_2` with the raw volts beside them, and fills a map of
+measured lambda by fuel-map cell. A voltage outside the controller's calibrated span is logged as
+volts with no lambda, since controllers park their output there to say "not ready".
+
+**The wifi page.** A short press of the board's BOOT button turns it on, and the box remembers.
+Join the network named like the box (`16M Box` and four characters) with the password `16m-` and
+the passkey, then open `http://192.168.4.1/`. Live readings, and a Record button whose log saves
+in the app's format. It cannot offer GPS speed or a track: Safari and Chrome give position and
+motion sensors only to pages loaded over HTTPS. Reading only; tests and fault clearing stay in
+the app.
+
+**AiM.** In Race Studio set the ECU to manufacturer `AIM`, model `PROT_UART`. The box sends engine
+speed, throttle angle and lambda ten times a second, battery five times, water and air
+temperature twice. Throttle angle comes from the stock sensor characteristic, not from a chip
+image. Nothing is sent while the box has no ECU, so the logger shows the channels as lost and
+not frozen.
+
+**BOOT button.** Short press: wifi page on or off. Held five seconds: forget every paired phone
+and make a new passkey.
+
 ## Building and testing
 
-No hardware needed for either of these.
+No hardware needed for any of these.
 
-    # the engine against the repo's simulated ECU, and the Kotlin end of the link (needs a C++ compiler;
+    # the engine and both ends of the link against the repo's simulated ECU (needs a C++ compiler;
     # skipped without one)
-    ./gradlew :core:test --tests 'm16.core.BoxFirmwareTest'
+    ./gradlew :core:test
 
     # the engine alone, in simulated time, no JVM
     cd box/firmware
     c++ -std=c++17 -O2 -I lib/m16box host/host_main.cpp lib/m16box/m16_box.cpp -o m16box-host
     ./m16box-host --selftest
+
+    # the wifi page
+    node box/firmware/web/page.test.js
 
 For the ESP32, with [PlatformIO](https://platformio.org):
 
@@ -80,22 +116,32 @@ For the ESP32, with [PlatformIO](https://platformio.org):
     pio device monitor      # what the box is doing, in words
 
 Last compiled with platform `espressif32` 9.0.0 (Arduino core 4.0) and NimBLE-Arduino 2.6.0, both
-pinned in `platformio.ini`. The image is 614 kB, 47% of the default partition.
+pinned in `platformio.ini`. The image is 1.25 MB, which needs the `min_spiffs` partition layout
+the project selects.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `firmware/lib/m16box/` | The protocol engine. Plain C++, no ESP32 in it: `m16_box.cpp` (a port of `Ecu16M.kt` and `LivePoller`), `m16_guard.h`, `m16_proto.h`. |
-| `firmware/src/main.cpp` | ESP32 glue: UART2 to the line driver, Bluetooth, pairing, LED. |
+| `firmware/lib/m16box/` | Plain C++, no ESP32 in it. `m16_box.cpp` is the protocol engine, a port of `Ecu16M.kt` and `LivePoller`. `m16_guard.h` is the line guard, `m16_proto.h` the link, `m16_scale.h` the scaling, `m16_aim.h` the AiM stream, `m16_text.h` the page's line format. |
+| `firmware/src/main.cpp` | ESP32 glue: UART2 to the line driver, the ADC, Bluetooth, wifi, the AiM UART, LED and button. |
+| `firmware/web/index.html` | The wifi page, embedded in the firmware as it stands. |
 | `firmware/host/host_main.cpp` | The engine built for a desk, for the tests above. |
 | `docs/` | Hardware, link, wiring diagram. `tools/make_box_wiring.py` redraws the diagram. |
 
 ## Not yet known
 
-Things only hardware can answer are listed at the end of [docs/hardware.md](docs/hardware.md).
-One thing about a later milestone has been looked up and is worth knowing now: a web page served
-by the box over wifi will work on an iPhone for live readings and ECU-only logging, but Safari
-gives position and motion sensors only to pages loaded over HTTPS, which a box on its own wifi
-cannot offer. So the iPhone page would have no GPS speed or track. Safari also has no Web
-Bluetooth of its own (a third-party Safari extension adds it). Neither has been tried.
+Only hardware can answer these. The first five are in the table at the end of
+[docs/hardware.md](docs/hardware.md).
+
+- Whether the box boots in time to hear the announcement, keeps step with the ECU's tick on a real
+  UART, works on K alone, and survives cranking.
+- Whether Bluetooth holds from where the box sits with the engine running, and whether wifi and
+  Bluetooth share the one radio well enough to run both at once.
+- Whether an iPhone stays joined to a network with no internet behind it without being told to.
+- Whether pairing behaves as written on your phone. Android's handling of a first write to a
+  protected characteristic varies between versions.
+- The wideband reading against a meter. The dividers are 0.1% parts but nothing has been calibrated.
+- Mixture lag. A lambda reading describes fuel injected some tenths of a second earlier, further
+  back at low speed. The log does not shift it; the per-cell lambda map is honest in steady running
+  and smeared in transients.

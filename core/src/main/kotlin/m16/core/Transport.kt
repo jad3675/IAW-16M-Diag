@@ -12,7 +12,10 @@ interface Transport {
     fun close()
 }
 
-class EcuException(message: String) : Exception(message)
+open class EcuException(message: String) : Exception(message)
+
+/** The way to the ECU has gone (a radio link dropped), as distinct from the ECU going quiet. */
+class LinkLostException(message: String) : EcuException(message)
 
 fun ByteArray.hex(): String = joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
 fun Int.hex2(): String = "%02X".format(this and 0xFF)

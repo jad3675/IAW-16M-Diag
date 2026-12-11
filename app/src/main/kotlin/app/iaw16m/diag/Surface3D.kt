@@ -73,6 +73,10 @@ fun SurfaceScreen(ui: Ui, onClose: () -> Unit) {
             "Average injector time the ECU reported in each cell. Fills in as the engine runs; includes every correction the ECU applies."),
         Source("Measured spark", "°", 1, ui.advMeans,
             "Average spark advance the ECU reported in each cell. Fills in as the engine runs; includes every correction the ECU applies."),
+        Source("Lambda 1", " λ", 2, ui.lam1Means,
+            "Average lambda from the first wideband in each cell. Fills in as the engine runs. Needs the daughter box."),
+        Source("Lambda 2", " λ", 2, ui.lam2Means,
+            "Average lambda from the second wideband in each cell. Fills in as the engine runs. Needs the daughter box."),
         Source("Time", " s", 0, ui.heat?.let { h -> FloatArray(h.size) { i -> if (h[i] > 0f) h[i] else Float.NaN } },
             "Seconds spent in each cell."),
     )

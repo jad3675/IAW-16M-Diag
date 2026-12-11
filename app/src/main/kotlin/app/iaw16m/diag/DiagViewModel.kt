@@ -25,14 +25,17 @@ import m16.core.CellMeans
 import m16.core.CellUsage
 import m16.core.ChipImage
 import m16.core.CsvLog
-import m16.core.LivePoller
 import m16.core.LogCompare
 import m16.core.MapGrid
 import m16.core.MapTables
 import m16.core.PhoneData
-import m16.core.Ecu16M
+import m16.core.BoxChannel
+import m16.core.BoxSession
+import m16.core.CableSession
 import m16.core.EcuException
+import m16.core.EcuSession
 import m16.core.FaultReport
+import m16.core.LinkLostException
 import m16.core.LiveData
 import m16.core.MixtureScrew
 import m16.core.Track
@@ -43,6 +46,7 @@ import m16.core.TpsSweep
 import m16.core.TpsSweepResult
 import m16.core.Transport
 import m16.core.Updates
+import m16.core.WidebandCal
 import m16.core.hex
 import java.io.BufferedWriter
 import java.io.File
@@ -108,6 +112,13 @@ data class Ui(
     val sweep: TpsSweepResult? = null,
     /** A released version later than this one, when there is one and it has not been waved away. */
     val update: String? = null,
+    /** True when the session runs through the daughter box and not the cable. */
+    val viaBox: Boolean = false,
+    /** What each of the box's two wideband inputs is set to: a calibration's name, or null for off. */
+    val wideband: List<String?> = listOf(null, null),
+    /** Mean lambda measured in each cell by each wideband; NaN where not visited. */
+    val lam1Means: FloatArray? = null,
+    val lam2Means: FloatArray? = null,
 )
 
 class DiagViewModel(app: Application) : AndroidViewModel(app) {
@@ -117,6 +128,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
     private sealed interface Cmd {
         data object ReadFaults : Cmd
         data class Run(val test: ActuatorTest) : Cmd
+        data object Calibrate : Cmd
     }
 
     private val commands = LinkedBlockingQueue<Cmd>()
@@ -143,6 +155,8 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
     private val usage = CellUsage()
     private val injMeans = CellMeans()
     private val advMeans = CellMeans()
+    private val lam1Means = CellMeans()
+    private val lam2Means = CellMeans()
     @Volatile private var sweep: TpsSweep? = null
 
     private val logLines = ArrayDeque<String>()
@@ -177,7 +191,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         }
         ContextCompat.registerReceiver(app, receiver, f, ContextCompat.RECEIVER_NOT_EXPORTED)
         log("16M Diag ${BuildInfo.VERSION}")
-        _ui.update { it.copy(hasPhoneBaro = sensors.hasBarometer) }
+        _ui.update { it.copy(hasPhoneBaro = sensors.hasBarometer, wideband = calibrations().map { c -> c?.label }) }
         LogService.onNote = { note -> log(note); _ui.update { it.copy(notice = note) } }
         refreshLogs()
         restoreChip()
@@ -288,7 +302,77 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         val warning = if (transport.isFtdi) null
         else "This adapter is not FTDI-based. Many non-FTDI chips cannot produce 7812 baud, so it may connect and then return garbage."
         testPositions = null
-        start(transport, usb = true, warning = warning)
+        start(CableSession(transport, ::log), usb = true, warning = warning)
+    }
+
+    /**
+     * Looks for a daughter box over Bluetooth and starts a session through it. [open] does the
+     * looking, off the main thread, and may take a while: the first time, the phone asks for the
+     * passkey written on the box.
+     */
+    fun connectBox(open: (status: (String) -> Unit, cancelled: () -> Boolean) -> BoxChannel) {
+        if (_ui.value.conn != Conn.DISCONNECTED) return
+        stop = false
+        _ui.update { it.copy(conn = Conn.CONNECTING, status = "Looking for a box", adapter = null, adapterWarning = null) }
+        log("Looking for a daughter box")
+        thread(name = "box-open") {
+            val channel = try {
+                open({ s -> setStatus(s) }, { stop })
+            } catch (e: Exception) {
+                val why = if (stop) "Not connected" else (e.message ?: e.javaClass.simpleName)
+                log(why)
+                _ui.update { it.copy(conn = Conn.DISCONNECTED, status = why) }
+                return@thread
+            }
+            if (stop) {
+                runCatching { channel.close() }
+                _ui.update { it.copy(conn = Conn.DISCONNECTED, status = "Not connected") }
+                return@thread
+            }
+            testPositions = null
+            // If the radio link drops mid-session, the same way in is tried again: a recording carries on with a gap.
+            start(BoxSession(channel, ::log, ::calibrations) { status, cancelled -> open(status, cancelled) }, usb = false, warning = null)
+        }
+    }
+
+    /** The Bluetooth way in, for the screen's Box button. */
+    fun connectBluetoothBox() {
+        val app = getApplication<Application>()
+        connectBox { status, cancelled ->
+            BleBoxChannel.find(app, prefs.getString("boxAddress", null), ::log,
+                { address -> prefs.edit().putString("boxAddress", address).apply() }, status, cancelled)
+        }
+    }
+
+    // --------------------------------------------------------------- wideband
+
+    /** The calibration chosen for each of the box's two wideband inputs, null for one that is off. */
+    fun calibrations(): List<WidebandCal?> = (0..1).map { parseWideband(prefs.getString("wideband$it", null)) }
+
+    private fun parseWideband(spec: String?): WidebandCal? = when {
+        spec == null || spec == "off" -> null
+        spec.startsWith("preset:") -> WidebandCal.PRESETS.getOrNull(spec.substring(7).toIntOrNull() ?: -1)
+        spec.startsWith("custom:") -> spec.substring(7).split(",").mapNotNull { it.toDoubleOrNull() }
+            .takeIf { it.size == 4 && it[0] != it[2] }?.let { WidebandCal.custom(it[0], it[1], it[2], it[3]) }
+        else -> null
+    }
+
+    /** [preset] is an index into WidebandCal.PRESETS, or null to switch the input off. */
+    fun setWidebandPreset(channel: Int, preset: Int?) = saveWideband(channel, if (preset == null) "off" else "preset:$preset")
+
+    /** A controller that is not in the list: two points on its line, volts and lambda. */
+    fun setWidebandCustom(channel: Int, v1: Double, lambda1: Double, v2: Double, lambda2: Double) {
+        if (v1 == v2 || lambda1 <= 0 || lambda2 <= 0) {
+            _ui.update { it.copy(notice = "That calibration was not kept: the two voltages must differ and lambda must be above zero.") }
+            return
+        }
+        saveWideband(channel, "custom:$v1,$lambda1,$v2,$lambda2")
+    }
+
+    private fun saveWideband(channel: Int, spec: String) {
+        prefs.edit().putString("wideband$channel", spec).apply()
+        _ui.update { it.copy(wideband = calibrations().map { c -> c?.label }) }
+        if (_ui.value.conn == Conn.CONNECTED) commands.offer(Cmd.Calibrate)
     }
 
     /**
@@ -299,7 +383,15 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
     internal fun connectForTest(transport: Transport, positions: ((rpm: Int, dtSeconds: Double) -> PhoneData)? = null) {
         if (_ui.value.conn != Conn.DISCONNECTED) return
         testPositions = positions
-        start(transport, usb = false, warning = null)
+        start(CableSession(transport, ::log), usb = false, warning = null)
+    }
+
+    /** For the automated tests only: a session through a daughter box reached some other way than Bluetooth. */
+    @VisibleForTesting
+    internal fun connectBoxForTest(channel: BoxChannel, positions: ((rpm: Int, dtSeconds: Double) -> PhoneData)? = null) {
+        if (_ui.value.conn != Conn.DISCONNECTED) return
+        testPositions = positions
+        start(BoxSession(channel, ::log, ::calibrations), usb = false, warning = null)
     }
 
     // -------------------------------------------------------------- recording
@@ -592,13 +684,15 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         usage.clear()
         injMeans.clear()
         advMeans.clear()
+        lam1Means.clear()
+        lam2Means.clear()
     }
 
     fun showSurface(show: Boolean) { _ui.update { it.copy(surface = show) } }
 
     fun resetHeat() {
         clearCells()
-        _ui.update { it.copy(heat = usage.snapshot(), injMeans = null, advMeans = null) }
+        _ui.update { it.copy(heat = usage.snapshot(), injMeans = null, advMeans = null, lam1Means = null, lam2Means = null) }
     }
 
     fun disconnect() {
@@ -621,33 +715,32 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
 
     // ----------------------------------------------------------------- worker
 
-    private fun start(transport: Transport, usb: Boolean, warning: String?) {
+    private fun start(session: EcuSession, usb: Boolean, warning: String?) {
         usbSession = usb
         stop = false
         commands.clear()
+        val viaBox = session is BoxSession
         _ui.update {
-            Ui(conn = Conn.CONNECTING, status = "Connecting", adapter = transport.description,
-                adapterWarning = warning,
+            Ui(conn = Conn.CONNECTING, status = "Connecting", adapter = session.description,
+                adapterWarning = warning, viaBox = viaBox, wideband = it.wideband,
                 heat = it.heat, logs = it.logs, track = it.track, chip = it.chip, preset = it.preset,
-                injMeans = it.injMeans, advMeans = it.advMeans, surface = it.surface,
-                compareFirst = it.compareFirst, compare = it.compare, throttle = it.throttle, idleModel = it.idleModel)
+                injMeans = it.injMeans, advMeans = it.advMeans, lam1Means = it.lam1Means, lam2Means = it.lam2Means, surface = it.surface,
+                compareFirst = it.compareFirst, compare = it.compare, throttle = it.throttle, idleModel = it.idleModel,
+                hasPhoneBaro = it.hasPhoneBaro, update = it.update)
         }
         log("16M Diag ${BuildInfo.VERSION}")
-        log("Adapter: ${transport.description}")
+        log("Adapter: ${session.description}")
         worker = thread(name = "ecu-session") {
             var endStatus = "Disconnected"
             try {
-                val ecu = Ecu16M(transport, ::log)
-                ecu.connect(120_000, { s -> setStatus(s) }, { stop })
-                _ui.update { it.copy(echo = ecu.echo, wakeCode = ecu.wakeCode?.hex()) }
-                runCatching { ecu.readPartNumber() }.onSuccess { pn ->
+                session.connect(120_000, { s -> setStatus(s) }, { stop })
+                _ui.update { it.copy(echo = session.echo, wakeCode = session.wakeCode?.hex()) }
+                runCatching { session.readPartNumber() }.onSuccess { pn ->
                     log("ECU part number: $pn")
                     _ui.update { it.copy(partNo = pn) }
                 }
-                runCatching { ecu.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
-                runCatching { ecu.detectScrewReadout() }
-                var screw: MixtureScrew? = null
-                var screwReadAt = 0L
+                runCatching { session.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
+                runCatching { session.detectScrewReadout() }
                 _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected", screw = null) }
 
                 var fails = 0
@@ -655,46 +748,47 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 var hz = 0.0
                 var smooth: LiveData? = null
                 var lastShown = 0L
-                val poller = LivePoller(ecu)
                 var lastSample = 0L
                 sensors.startBarometer()
                 if (!sensors.hasBarometer) log("This phone has no barometer: nothing to check the ECU's against")
                 while (!stop) {
                     when (val cmd = commands.poll()) {
-                        is Cmd.ReadFaults -> runCatching { ecu.readFaults() }
+                        is Cmd.ReadFaults -> runCatching { session.readFaults() }
                             .onSuccess { f -> _ui.update { it.copy(faults = f) } }
                             .onFailure { log("Fault read failed: ${it.message}") }
                         is Cmd.Run -> {
-                            doTest(ecu, cmd.test)
-                            poller.reset()      // the ECU has just reset, so start from a full sweep
-                            runCatching { ecu.detectScrewReadout() }   // and has noted afresh where the screw sits
+                            doTest(session, cmd.test)
+                            session.resetPolling()      // the ECU has just reset, so start from a full sweep
+                            runCatching { session.detectScrewReadout() }   // and has noted afresh where the screw sits
                             lastSample = 0L
                         }
+                        is Cmd.Calibrate -> runCatching { session.recalibrate() }.onFailure { log("Calibration not sent: ${it.message}") }
                         null -> {}
                     }
                     try {
-                        val t0 = System.nanoTime()
-                        val polled = poller.next()
-                        val sampled = System.nanoTime()
-                        // the screw only moves when someone turns it: once a second is plenty
-                        if (ecu.screwReadout && sampled - screwReadAt >= 1_000_000_000L) {
-                            screw = ecu.readScrew()
-                            screwReadAt = System.nanoTime()
-                        }
-                        val d = if (ecu.screwReadout) polled.copy(screw = screw?.position) else polled
-                        val dt = (sampled - t0) / 1e9
+                        val got = session.next()
+                        val sampled = got.atNanos
+                        val d = got.data
+                        val screw = session.screw
                         val cell = if (d.engineTurning) {
                             val rc = MapGrid.rpmCell(d.rpm)
                             val tc = MapGrid.tpsCell(d.tpsRaw)
                             if (lastSample != 0L) usage.add(rc, tc, (sampled - lastSample) / 1e9)
                             injMeans.add(rc, tc, d.injectorMs)
                             advMeans.add(rc, tc, d.advanceDeg)
+                            d.lambda1?.let { lam1Means.add(rc, tc, it) }
+                            d.lambda2?.let { lam2Means.add(rc, tc, it) }
                             tc * MapGrid.SIZE + rc
                         } else null
+                        // The rate is the spacing of the samples themselves. Through the box that is
+                        // the box's own clock, whatever the radio did to them on the way.
+                        if (lastSample != 0L && sampled > lastSample) {
+                            val dt = (sampled - lastSample) / 1e9
+                            hz = if (hz == 0.0) 1 / dt else hz * 0.8 + 0.2 / dt
+                        }
                         lastSample = sampled
                         writeRow(d, sampled)
                         sweep?.add(d.tpsRaw)
-                        hz = if (hz == 0.0) 1 / dt else hz * 0.8 + 0.2 / dt
                         fails = 0
                         if (!firstLogged) {
                             firstLogged = true
@@ -711,16 +805,19 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                             val recNow = recSnapshot(now)
                             val gps = if (recNow != null) gpsStatus() else null
                             val heat = usage.snapshot()
+                            val lam1 = if (d.lambda1 != null || _ui.value.lam1Means != null) lam1Means.snapshot() else null
+                            val lam2 = if (d.lambda2 != null || _ui.value.lam2Means != null) lam2Means.snapshot() else null
                             _ui.update {
                                 val base = it.copy(pollHz = rate, rec = recNow, gps = gps, heat = heat, cell = cell,
                                     phoneBaro = sensors.pressureMmHg(), screw = screw,
-                                    injMeans = injMeans.snapshot(), advMeans = advMeans.snapshot(),
+                                    injMeans = injMeans.snapshot(), advMeans = advMeans.snapshot(), lam1Means = lam1, lam2Means = lam2,
                                     sweep = sweep?.result() ?: it.sweep)
                                 if (it.hold) base else base.copy(live = shown)
                             }
                         }
                     } catch (e: EcuException) {
-                        fails++
+                        // Through the box one failure is the whole story: the box has already said the ECU is gone.
+                        fails += if (viaBox) 5 else 1
                         log("Live read failed ($fails): ${e.message}")
                         if (fails >= 5) {
                             // Usually the starter pulling the battery down far enough to reset the
@@ -729,16 +826,19 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                             log("Lost contact with the ECU. Trying to reconnect")
                             _ui.update { it.copy(conn = Conn.CONNECTING, status = "Reconnecting", pollHz = 0.0, cell = null) }
                             try {
-                                ecu.connect(RECONNECT_WINDOW_MS, { s -> setStatus("Reconnecting. $s") }, { stop })
+                                session.connect(RECONNECT_WINDOW_MS, { s -> setStatus("Reconnecting. $s") }, { stop })
                             } catch (e: EcuException) {
-                                throw EcuException(if (stop) "Disconnected" else "Lost contact with the ECU and could not reconnect")
+                                throw EcuException(when {
+                                    stop -> "Disconnected"
+                                    e is LinkLostException -> e.message ?: "The link to the box dropped"
+                                    else -> "Lost contact with the ECU and could not reconnect"
+                                })
                             }
                             log("Reconnected")
-                            runCatching { ecu.detectScrewReadout() }
-                            screwReadAt = 0L
-                            runCatching { ecu.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
-                            _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected", echo = ecu.echo) }
-                            poller.reset()
+                            runCatching { session.detectScrewReadout() }
+                            runCatching { session.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
+                            _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected", echo = session.echo) }
+                            session.resetPolling()
                             lastSample = 0L
                             fails = 0
                             firstLogged = false
@@ -752,26 +852,26 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 stopRecording()
                 sensors.stopBarometer()
-                runCatching { transport.close() }
+                runCatching { session.close() }
                 log(endStatus)
                 _ui.update { it.copy(conn = Conn.DISCONNECTED, status = endStatus, test = null, pollHz = 0.0, cell = null) }
             }
         }
     }
 
-    private fun doTest(ecu: Ecu16M, test: ActuatorTest) {
+    private fun doTest(session: EcuSession, test: ActuatorTest) {
         fun show(msg: String, finished: Boolean = false) {
             log("Test ${test.title}: $msg")
             _ui.update { it.copy(test = TestUi(test, msg, finished)) }
         }
         try {
-            val outcome = ecu.runTest(test, { show(it) }, { cancelTest })
-            if (!ecu.stillConnected()) {
+            val outcome = session.runTest(test, { show(it) }, { cancelTest })
+            if (!session.stillConnected()) {
                 show("Re-establishing the link after the ECU reset")
-                ecu.connect(20_000, { s -> log(s) }, { stop })
+                session.connect(20_000, { s -> log(s) }, { stop })
             }
             if (test == ActuatorTest.CLEAR_ERRORS) {
-                runCatching { ecu.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
+                runCatching { session.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
             }
             show(
                 when (outcome) {
@@ -801,7 +901,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.9.1"
+    const val VERSION = "0.10.0"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"
