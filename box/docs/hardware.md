@@ -129,10 +129,15 @@ The adapter lead does carry L through (position 1 to OBD pin 15), so the lead do
 the cable does. To find out before building: power the KKL cable from 12 V with nothing on its
 3-pin end, and meter OBD pin 15 of the cable against ground.
 
-The owner's cable read millivolts there on 2026-12-12, with the adapter's clips on the battery.
-That points to K alone, but it was not recorded whether the cable's USB end was plugged in, and
-an unpowered cable proves nothing. The control is pin 7 in the same set-up with USB connected:
-if K reads near battery voltage and pin 15 still reads millivolts, the question is closed.
+Measured on 2026-12-12 at the adapter's free 3-pin plug, with the clips on the battery, the cable
+in the adapter and its USB end in the phone: position 3 (K) reads 12 V and position 1 (L) reads
+12 V. An earlier reading of millivolts on L was taken without USB power and does not count. So
+the owner's cable holds L high, which means it has at least a pull-up on L and probably a driver.
+**K alone is unproven on this bike.**
+
+Quickest way to close it without building anything: look at the back of the bike's own 3-pin
+connector. If there is no wire in position 1, the ECU cannot be listening on L and K alone is
+proven.
 
 - **No voltage there:** the cable never drove L, your sessions were K alone, and the L pad stays empty.
 - **About battery voltage:** the cable has an L driver. K alone is then unproven. Build it as
