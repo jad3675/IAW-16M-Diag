@@ -255,7 +255,7 @@ ground(500, 957)
 text(428, 950, "and its ground", 12, anchor="end", colour=GREY)
 
 text(30, 1020, "Numbers beside U1 are the L9637D's own pin numbers (SO-8, on an adapter board). Every ground symbol is one net on the board; +3.3 V is the DevKitC's 3V3 pin.", 12, colour=GREY)
-text(30, 1038, "Red: supply. Blue: signal. Pin positions on the 3-pin plug are not shown because sources disagree: identify K, L and ground as hardware.md describes.", 12, colour=GREY)
+text(30, 1038, "Red: supply. Blue: signal. 3-pin plug, as measured on one Fiat adapter lead: 1 = L, 2 = ground, 3 = K. See hardware.md before trusting it on another lead.", 12, colour=GREY)
 
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" '
        f'font-family="Helvetica, Arial, sans-serif">\n' + "\n".join(out) + "\n</svg>\n")

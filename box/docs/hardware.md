@@ -98,14 +98,24 @@ has not been looked up here.
 
 ## The 3-pin plug
 
-Published pin-outs for the Fiat 3-pin connector disagree with each other about which position is
-K, L and ground, so none is repeated here. Two ways to be sure, and the first is enough:
+Measured on 2026-12-12 by buzzing the owner's Fiat adapter lead from its 3-pin plug through to
+its OBD socket. The numbers are the ones on the 3-pin connector.
 
-1. **Copy the adapter you already use.** On the Fiat adapter lead, buzz each 3-pin position
-   through to the OBD socket: the one that reaches OBD pin 7 is K, pin 15 is L, pins 4 and 5 are
-   ground. Wire the box to match.
-2. Cross-check on the bike with the key on and nothing plugged in: ground reads 0 Ω to battery
-   negative, and K sits high.
+| 3-pin position | Reaches OBD pin | So it is |
+|---|---|---|
+| 1 | 15 | L |
+| 2 | 4 | Ground |
+| 3 | 7 | K |
+
+The adapter's battery clips feed OBD pin 16. No position of the 3-pin plug carries power, so the
+box needs its own switched feed, as drawn.
+
+Published pin-outs for this connector disagree with each other, which is why this one was
+measured. It is one adapter lead: if yours is a different make, buzz it the same way before
+trusting the table. Wire colours were not recorded.
+
+Still to do, on the bike with nothing plugged in: key off, position 2 should read 0 Ω to battery
+negative; key on, position 3 should sit high.
 
 ### The L wire
 
@@ -114,8 +124,9 @@ works on your bike through a KKL cable, but that does not settle whether K alone
 because some KKL cables drive L as well and some leave it unconnected. The box as drawn drives K
 only.
 
-To find out before building: power the KKL cable from 12 V with nothing on its 3-pin end, and
-meter OBD pin 15 of the cable against ground.
+The adapter lead does carry L through (position 1 to OBD pin 15), so the lead does not settle it;
+the cable does. To find out before building: power the KKL cable from 12 V with nothing on its
+3-pin end, and meter OBD pin 15 of the cable against ground.
 
 - **No voltage there:** the cable never drove L, your sessions were K alone, and the L pad stays empty.
 - **About battery voltage:** the cable has an L driver. K alone is then unproven. Build it as
