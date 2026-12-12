@@ -28,7 +28,7 @@ Nothing has been powered.
 | C2, C3, C4 | 100 nF ceramic | 3 | Decoupling, close to U2's input, U1 pin 7 and U1 pin 3. |
 | C7, C8 | 100 nF ceramic | 2 | Decoupling at U5 pin 7 and U5 pin 3. |
 | F1 | Inline blade fuse holder with a **2 A** fuse | 1 | At the point the feed is tapped, not at the box. |
-| | Fiat 3-pin to OBD adapter lead, a second one | 1 | Cut off the OBD end and keep the 3-pin plug with its tails: it is known to fit the bike and its wires are already identified by the lead you have. The alternative is a 3-way AMP Superseal 1.5 housing and terminals. |
+| | Fiat 3-pin to OBD adapter lead, a second one | 1 | Cut off the OBD end and keep the 3-pin plug with its tails: it is known to fit the bike and its wires are already identified by the lead you have. The alternative is a 3-way AMP Superseal 1.5 housing with terminals and seals. The adapter's plug has three flat blades, so it is the tab half, TE 282105-1 (its mate, 282087-1, is what the bike carries). Identified from a photo and from suppliers' listings for Ducati, not by fitting one: check the 6 mm pin spacing first. |
 | | Perfboard, 22 AWG wire, heat-shrink, a box | | |
 
 For the wideband inputs:
