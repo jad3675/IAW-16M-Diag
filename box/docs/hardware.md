@@ -115,8 +115,8 @@ measured. It is one adapter lead: if yours is a different make, buzz it the same
 trusting the table. Wire colours were not recorded.
 
 Checked on the bike the same day, key off and nothing plugged in: position 2 of the bike's plug
-reads 0 Ω to battery negative, so the plug's ground is a real ground. Still to do: key on,
-position 3 should sit high.
+reads 0 Ω to battery negative, so the plug's ground is a real ground. Key on, position 3 reads
+battery voltage against position 2: that is K, and the ECU pulls it up itself.
 
 ### The L wire
 
