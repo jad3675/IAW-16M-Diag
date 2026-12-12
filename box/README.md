@@ -145,7 +145,8 @@ Only hardware can answer these. The first five are in the table at the end of
 [docs/hardware.md](docs/hardware.md).
 
 - Whether the box boots in time to hear the announcement, keeps step with the ECU's tick on a real
-  UART, works on K alone, and survives cranking.
+  UART, connects at all, and survives cranking. Whether K alone would do is a separate question:
+  the box drives L as well.
 - Whether Bluetooth holds from where the box sits with the engine running, and whether wifi and
   Bluetooth share the one radio well enough to run both at once.
 - Whether an iPhone stays joined to a network with no internet behind it without being told to.

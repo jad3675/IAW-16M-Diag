@@ -82,10 +82,15 @@
 <text x="170" y="595" font-size="13" text-anchor="end" fill="#1b1b1b" font-weight="bold">ground</text>
 <polyline points="180,490 470,490" fill="none" stroke="#1f5fa8" stroke-width="3" stroke-linejoin="round"/>
 <text x="250" y="480" font-size="12" text-anchor="start" fill="#1f5fa8" font-weight="bold">K-line</text>
-<polyline points="180,540 215,540" fill="none" stroke="#6b6b6b" stroke-width="2" stroke-linejoin="round"/>
-<circle cx="220" cy="540" r="5" fill="#fff" stroke="#6b6b6b" stroke-width="2"/>
-<text x="232" y="537" font-size="12" text-anchor="start" fill="#6b6b6b" font-weight="normal">spare pad, not connected:</text>
-<text x="232" y="553" font-size="12" text-anchor="start" fill="#6b6b6b" font-weight="normal">see hardware.md</text>
+<polyline points="180,540 250,540" fill="none" stroke="#1f5fa8" stroke-width="3" stroke-linejoin="round"/>
+<rect x="250" y="516" width="176" height="128" rx="6" fill="#f4f1ea" stroke="#1b1b1b" stroke-width="2"/>
+<text x="338" y="510" font-size="13" text-anchor="middle" fill="#1b1b1b" font-weight="bold">U5  L9637D, L driver</text>
+<text x="260" y="538" font-size="12" text-anchor="start" fill="#1b1b1b" font-weight="normal">pin 6 K: the plug's L wire</text>
+<text x="260" y="556" font-size="12" text-anchor="start" fill="#1b1b1b" font-weight="normal">pin 7 VS: V12P</text>
+<text x="260" y="574" font-size="12" text-anchor="start" fill="#1b1b1b" font-weight="normal">pin 3 VCC: +3.3 V</text>
+<text x="260" y="592" font-size="12" text-anchor="start" fill="#1b1b1b" font-weight="normal">pin 4 TX: GPIO17, as U1</text>
+<text x="260" y="610" font-size="12" text-anchor="start" fill="#1b1b1b" font-weight="normal">pin 5: ground.  1, 2, 8 open</text>
+<text x="260" y="628" font-size="12" text-anchor="start" fill="#1b1b1b" font-weight="normal">R3 510 Ω: pin 6 to V12P</text>
 <polyline points="180,590 215,590 215,606" fill="none" stroke="#1b1b1b" stroke-width="2" stroke-linejoin="round"/>
 <polyline points="215,606 215,616" fill="none" stroke="#1b1b1b" stroke-width="2" stroke-linejoin="round"/>
 <polyline points="203,616 227,616" fill="none" stroke="#1b1b1b" stroke-width="2" stroke-linejoin="round"/>

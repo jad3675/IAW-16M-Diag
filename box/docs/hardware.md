@@ -15,15 +15,18 @@ Nothing has been powered.
 |---|---|---|---|
 | | **ESP32-DevKitC-32E** (Espressif, ESP32-WROOM-32E module, 4 MB) | 1 | Bluetooth LE and wifi, three UARTs, GPIO16/17 free on this module. Any 38-pin WROOM-32 board with the same pin names will do. Socket it on two 19-way header strips. |
 | U1 | **E-L9637D** (ST, SO-8) | 1, and a spare | ISO 9141 K-line driver. Supply 4.5 to 36 V on VS, logic supply 3 to 7 V on VCC, so it runs straight from the ESP32's 3.3 V with no level shifting. Its TX input has its own pull-up, so the line stays released while the ESP32 boots. `E-L9637D013TR` is the same chip on a reel. |
-| | SOIC-8 to DIP-8 adapter board | 1 | The L9637D is surface mount only. Generic. |
+| U5 | **E-L9637D**, a second one | 1 | Drives the L wire with the same bytes U1 puts on K. Only its transmit half is used. See "The L wire". |
+| | SOIC-8 to DIP-8 adapter board | 2 | The L9637D is surface mount only. Generic. |
 | U2 | **TSR 1-2450** (Traco, SIP-3) | 1 | 5 V 1 A switching regulator in a 7805's footprint. 6.5 to 36 V in, -40 to +85 °C. No heat sink, no external parts needed below 32 V. |
 | D1 | **1N5819** | 1 | Series Schottky, 40 V 1 A. Stops C1 discharging back into the bike while cranking. |
 | D2 | **1.5KE24A** (unidirectional, DO-201) | 1 | Transient suppressor. Stands off 20.5 V, so 14.6 V of lithium charging is nowhere near it; clamps at 33.2 V, under U1's and U2's 36 V. |
 | R1 | 510 Ω, ½ W or more | 1 | The tester's K-line pull-up to battery voltage, as ISO 9141 has it. It dissipates 0.4 W if the line is ever stuck low at 14.4 V. |
+| R3 | 510 Ω, ½ W or more | 1 | The same pull-up for the L wire. |
 | R2 | 1 kΩ | 1 | LED current. |
 | | LED, any colour | 1 | Status, visible without a phone. |
 | C1 | 470 µF 35 V electrolytic, 105 °C | 1 | Rides through short dips. |
 | C2, C3, C4 | 100 nF ceramic | 3 | Decoupling, close to U2's input, U1 pin 7 and U1 pin 3. |
+| C7, C8 | 100 nF ceramic | 2 | Decoupling at U5 pin 7 and U5 pin 3. |
 | F1 | Inline blade fuse holder with a **2 A** fuse | 1 | At the point the feed is tapped, not at the box. |
 | | Fiat 3-pin to OBD adapter lead, a second one | 1 | Cut off the OBD end and keep the 3-pin plug with its tails: it is known to fit the bike and its wires are already identified by the lead you have. The alternative is a 3-way AMP Superseal 1.5 housing and terminals. |
 | | Perfboard, 22 AWG wire, heat-shrink, a box | | |
@@ -63,12 +66,18 @@ The 1N5819 and the MAX3232 are from memory, not looked up.
 | DevKitC `3V3` | U1 pin 3 (VCC), C4 |
 | DevKitC `GPIO17` | U1 pin 4 (TX) |
 | DevKitC `GPIO16` | U1 pin 1 (RX) |
-| U1 pin 6 (K) | R1's other end, and the plug's K wire |
+| U1 pin 6 (K) | R1's other end, and the plug's K wire (position 3) |
 | U1 pin 5 | Ground |
 | U1 pins 2 (LO) and 8 (LI) | Nothing. The data sheet defines the outputs for an open LI. |
+| V12P | U5 pin 7 (VS), C7, R3 |
+| DevKitC `3V3` | U5 pin 3 (VCC), C8 |
+| DevKitC `GPIO17` | U5 pin 4 (TX), as well as U1 pin 4 |
+| U5 pin 6 (K) | R3's other end, and the plug's L wire (position 1) |
+| U5 pin 5 | Ground |
+| U5 pins 1 (RX), 2 (LO) and 8 (LI) | Nothing. The box listens on K only. |
 | DevKitC `GPIO27` | R2, LED anode; LED cathode to ground |
 | DevKitC `GND` | Ground |
-| Plug's ground wire | Ground |
+| Plug's ground wire (position 2) | Ground |
 | Battery negative or a frame earth | Ground |
 
 Wideband, if fitted:
@@ -101,18 +110,21 @@ has not been looked up here.
 Measured on 2026-12-12 by buzzing the owner's Fiat adapter lead from its 3-pin plug through to
 its OBD socket. The numbers are the ones on the 3-pin connector.
 
-| 3-pin position | Reaches OBD pin | So it is |
-|---|---|---|
-| 1 | 15 | L |
-| 2 | 4 | Ground |
-| 3 | 7 | K |
+| 3-pin position | Adapter reaches OBD pin | So it is | Wire on the bike's connector |
+|---|---|---|---|
+| 1 | 15 | L | Blue |
+| 2 | 4 | Ground | White with a red tracer |
+| 3 | 7 | K | White |
+
+The colours are the bike's loom wires on a 1990s 916, as read by the owner. All three positions
+have a wire, so L goes somewhere on this bike.
 
 The adapter's battery clips feed OBD pin 16. No position of the 3-pin plug carries power, so the
 box needs its own switched feed, as drawn.
 
 Published pin-outs for this connector disagree with each other, which is why this one was
 measured. It is one adapter lead: if yours is a different make, buzz it the same way before
-trusting the table. Wire colours were not recorded.
+trusting the table. The adapter lead's own wire colours were not recorded.
 
 Checked on the bike the same day, key off and nothing plugged in: position 2 of the bike's plug
 reads 0 Ω to battery negative, so the plug's ground is a real ground. Key on, position 3 reads
@@ -120,30 +132,29 @@ battery voltage against position 2: that is K, and the ECU pulls it up itself.
 
 ### The L wire
 
-The Fiat paperwork for the 16F has the tester talking on L and the ECU answering on K. The app
-works on your bike through a KKL cable, but that does not settle whether K alone is enough,
-because some KKL cables drive L as well and some leave it unconnected. The box as drawn drives K
-only.
+The box drives L as well as K. What is known:
 
-The adapter lead does carry L through (position 1 to OBD pin 15), so the lead does not settle it;
-the cable does. To find out before building: power the KKL cable from 12 V with nothing on its
-3-pin end, and meter OBD pin 15 of the cable against ground.
+- A published pin-out for the 1.6M lists ECU pin 10 as "Serial Line L", a one-way line from the
+  tester to the ECU. The author of the open-source 1.6M tools read Marelli's document the same
+  way: the tester sends on L and the ECU answers on K.
+- The bike's connector has a wire in position 1 (blue).
+- The owner's KKL cable holds L at 12 V when powered, measured on 2026-12-12 at the adapter's free
+  3-pin plug with USB connected. So it has at least a pull-up on L and probably a driver, and the
+  sessions that work today may be using it.
 
-Measured on 2026-12-12 at the adapter's free 3-pin plug, with the clips on the battery, the cable
-in the adapter and its USB end in the phone: position 3 (K) reads 12 V and position 1 (L) reads
-12 V. An earlier reading of millivolts on L was taken without USB power and does not count. So
-the owner's cable holds L high, which means it has at least a pull-up on L and probably a driver.
-**K alone is unproven on this bike.**
+What is not known: whether the blue wire reaches ECU pin 10 (not traced), and whether the 1.6M
+would also accept the tester's bytes on K alone. Nobody found has tried it.
 
-Quickest way to close it without building anything: look at the back of the bike's own 3-pin
-connector. If there is no wire in position 1, the ECU cannot be listening on L and K alone is
-proven.
+So U5 copies the cable: the same transmit pin of the ESP32 feeds both drivers, K and L carry the
+same bytes outward, and the box listens on K only. No firmware change is needed. To find out
+whether L matters, lift the wire from position 1 once the box works and see whether it still
+reaches `polling`.
 
-- **No voltage there:** the cable never drove L, your sessions were K alone, and the L pad stays empty.
-- **About battery voltage:** the cable has an L driver. K alone is then unproven. Build it as
-  drawn and try; if the ECU ignores the handshake (the LED keeps blinking slowly and the USB log
-  never reaches "polling"), link the L pad to K. L is an input at the ECU under ISO 9141, so the
-  link only lets the ECU hear on L what is on K. That fallback is untested.
+Sources: [1.6M pin-out](https://www.ducati.ms/threads/designing-the-ultimate-1-6m-chip.279737/),
+[the L and K directions](https://www.ducati.ms/threads/weber-marelli-1-6m-ecu-tools-open-source.150969/page-8),
+[FiCOM's 3-pin pin-out](https://obdtester.com/faq/ficom-fiat-alfa-lancia/what-is-fiat-3pin-diagnostic-connector-pinout),
+which agrees with the table above; [a widely copied one](https://www.scribd.com/doc/36925629/Fiat-Lancia-Alfa-Romeo-3-Pin-To)
+has K and L the other way round.
 
 ## The wideband inputs
 
@@ -187,7 +198,8 @@ Nothing on this half of the board connects to the ECU.
 2. Add the DevKitC. Flash it over USB. The log says `NOT SET UP` and how to reach the setup page:
    join its wifi, choose the box's code, and write the code on the box. It will also report
    `LINE FAULT`, which is correct at this step, since there is no line driver yet.
-3. Add U1 on its adapter, R1, C3, C4. With 12 V on and nothing on K, pin 6 should sit near V12P.
+3. Add U1 on its adapter, R1, C3, C4, then U5, R3, C7, C8. With 12 V on and nothing on K or L,
+   pin 6 of each should sit near V12P.
    The log should now alternate between "handshake" and "listening for the ECU", and the LED
    blink slowly. `LINE FAULT` and a fast blink now mean the box cannot hear its own bytes: U1's
    supply, R1, or TX and RX swapped.
@@ -200,7 +212,8 @@ Nothing on this half of the board connects to the ECU.
 |---|---|
 | Does the box boot in time to catch the announcement? | The log line `announcement 55 B0 80 80 80 85`. If it is absent the box still connects; it only means the box woke late. |
 | Does it keep step with the ECU? | The `timing:` line every thousand requests. Mean should be 4096 µs, one tick. About 8200 means every request is missing a tick. |
-| Is K alone enough? | It reaches `polling`. |
+| Does it connect at all? | It reaches `polling`. |
+| Is K alone enough? | Lift the L wire from position 1 and see whether it still reaches `polling`. |
 | Does it survive cranking? | `ECU found n time(s)` going up means the ECU dropped and was found again; the uptime in brackets going back to zero means the box itself reset. |
 | Does Bluetooth hold from where the box sits, engine running? | `frames dropped` in the timing line, and the app's log, which reports frames lost on the way. |
 | Is the wideband reading right? | The app's Live tab shows volts beside lambda. Put a meter on the controller's output. |

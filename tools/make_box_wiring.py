@@ -120,10 +120,13 @@ text(170, 545, "L", anchor="end", weight="bold")
 text(170, 595, "ground", anchor="end", weight="bold")
 line([(180, 490), (470, 490)], BLUE, 3)
 text(250, 480, "K-line", 12, colour=BLUE, weight="bold")
-line([(180, 540), (215, 540)], GREY)
-out.append(f'<circle cx="220" cy="540" r="5" fill="#fff" stroke="{GREY}" stroke-width="2"/>')
-text(232, 537, "spare pad, not connected:", 12, colour=GREY)
-text(232, 553, "see hardware.md", 12, colour=GREY)
+# L driver: a second L9637D, shown as a list because its wires would cross everything else
+line([(180, 540), (250, 540)], BLUE, 3)
+box(250, 516, 176, 128)
+text(338, 510, "U5  L9637D, L driver", anchor="middle", weight="bold")
+for i, row in enumerate(("pin 6 K: the plug's L wire", "pin 7 VS: V12P", "pin 3 VCC: +3.3 V", "pin 4 TX: GPIO17, as U1",
+                         "pin 5: ground.  1, 2, 8 open", "R3 510 Ω: pin 6 to V12P")):
+    text(260, 538 + 18 * i, row, 12)
 line([(180, 590), (215, 590), (215, 606)])
 ground(215, 606)
 
