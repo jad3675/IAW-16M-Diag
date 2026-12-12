@@ -114,8 +114,9 @@ Published pin-outs for this connector disagree with each other, which is why thi
 measured. It is one adapter lead: if yours is a different make, buzz it the same way before
 trusting the table. Wire colours were not recorded.
 
-Still to do, on the bike with nothing plugged in: key off, position 2 should read 0 Ω to battery
-negative; key on, position 3 should sit high.
+Checked on the bike the same day, key off and nothing plugged in: position 2 of the bike's plug
+reads 0 Ω to battery negative, so the plug's ground is a real ground. Still to do: key on,
+position 3 should sit high.
 
 ### The L wire
 
@@ -127,6 +128,11 @@ only.
 The adapter lead does carry L through (position 1 to OBD pin 15), so the lead does not settle it;
 the cable does. To find out before building: power the KKL cable from 12 V with nothing on its
 3-pin end, and meter OBD pin 15 of the cable against ground.
+
+The owner's cable read millivolts there on 2026-12-12, with the adapter's clips on the battery.
+That points to K alone, but it was not recorded whether the cable's USB end was plugged in, and
+an unpowered cable proves nothing. The control is pin 7 in the same set-up with USB connected:
+if K reads near battery voltage and pin 15 still reads millivolts, the question is closed.
 
 - **No voltage there:** the cable never drove L, your sessions were K alone, and the L pad stays empty.
 - **About battery voltage:** the cable has an L driver. K alone is then unproven. Build it as
