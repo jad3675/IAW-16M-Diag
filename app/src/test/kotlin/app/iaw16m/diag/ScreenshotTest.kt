@@ -8,6 +8,7 @@ import android.view.PixelCopy
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.activity.compose.setContent
 import androidx.test.core.app.ApplicationProvider
@@ -80,6 +81,11 @@ class ScreenshotTest {
         while (System.currentTimeMillis() < until) { compose.waitForIdle(); Thread.sleep(200) }
 
         shot("live")
+        compose.onNodeWithText("BATTERY").performClick()
+        compose.waitForIdle(); Thread.sleep(600); compose.waitForIdle()
+        shot("trace")
+        compose.onNodeWithText("Close").performClick()
+        compose.waitForIdle()
         tab("Record"); shot("record")
         compose.runOnUiThread { vm.showSurface(true) }
         shot("surface")

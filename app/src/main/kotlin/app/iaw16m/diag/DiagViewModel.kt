@@ -35,6 +35,7 @@ import m16.core.CableSession
 import m16.core.EcuException
 import m16.core.EcuSession
 import m16.core.FaultReport
+import m16.core.History
 import m16.core.LinkLostException
 import m16.core.LiveData
 import m16.core.MixtureScrew
@@ -152,6 +153,8 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
     private val recLock = Any()
     private var rec: Rec? = null
     private val sensors = PhoneSensors(app)
+    /** The last few minutes of every reading, for the traces behind the Live tiles. Kept whether or not a ride is being recorded. */
+    val history = History()
     private val usage = CellUsage()
     private val injMeans = CellMeans()
     private val advMeans = CellMeans()
@@ -720,6 +723,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         stop = false
         commands.clear()
         val viaBox = session is BoxSession
+        history.clear()     // a new link may count time on a different clock
         _ui.update {
             Ui(conn = Conn.CONNECTING, status = "Connecting", adapter = session.description,
                 adapterWarning = warning, viaBox = viaBox, wideband = it.wideband,
@@ -787,6 +791,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                             hz = if (hz == 0.0) 1 / dt else hz * 0.8 + 0.2 / dt
                         }
                         lastSample = sampled
+                        history.add(d, sampled)
                         writeRow(d, sampled)
                         sweep?.add(d.tpsRaw)
                         fails = 0
@@ -901,7 +906,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.10.1"
+    const val VERSION = "0.11.0"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"

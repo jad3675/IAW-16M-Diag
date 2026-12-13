@@ -76,7 +76,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import m16.core.ActuatorTest
 import m16.core.Fault
+import m16.core.History
 import m16.core.LiveData
+import m16.core.Trace
 import m16.core.MapGrid
 import m16.core.Scale
 import m16.core.WidebandCal
@@ -104,6 +106,7 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
         onConnectBox: () -> Unit = {}) {
     val ui by vm.ui.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var openTrace by rememberSaveable { mutableStateOf<String?>(null) }
     MaterialTheme(colorScheme = colors) {
         Scaffold(
             bottomBar = {
@@ -132,7 +135,7 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
                 ui.update?.let { UpdateBar(it, vm::skipUpdate) }
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {
-                        0 -> LiveScreen(ui, vm::toggleHold)
+                        0 -> LiveScreen(ui, vm.history, vm::toggleHold) { openTrace = it.name }
                         1 -> RecordScreen(ui, vm, onRecord, onShareFile, onLoadChip)
                         2 -> FaultScreen(ui, vm)
                         3 -> TestScreen(ui, vm)
@@ -146,6 +149,7 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
         if (ui.surface) SurfaceScreen(ui) { vm.showSurface(false) }
         ui.compare?.let { CompareScreen(it, vm::closeCompare) }
         if (ui.throttle) ThrottleScreen(ui, vm)
+        openTrace?.let { name -> Trace.entries.firstOrNull { it.name == name } }?.let { TraceScreen(it, vm.history) { openTrace = null } }
     }
 }
 
@@ -194,24 +198,38 @@ private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit) {
 
 // ----------------------------------------------------------------------- live
 
+/** What a tile needs to draw its history and open the large graph: null on screens that have neither. */
+private class Traces(val history: History, val tick: Int, val open: (Trace) -> Unit)
+
 @Composable
-private fun Tile(label: String, value: String, unit: String, modifier: Modifier = Modifier, sub: String? = null, big: Boolean = false) {
+private fun Tile(
+    label: String, value: String, unit: String, modifier: Modifier = Modifier, sub: String? = null, big: Boolean = false,
+    trace: Trace? = null, traces: Traces? = null,
+) {
+    val drawn = if (trace != null && traces != null) traces else null
+    val tap = if (drawn != null) Modifier.clickable(onClickLabel = "Show $label over time") { drawn.open(trace!!) } else Modifier
     Card(modifier, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(label.uppercase(), color = Dim, fontSize = 12.sp, letterSpacing = 1.sp)
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(value, fontSize = if (big) 64.sp else 34.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
-                Spacer(Modifier.width(6.dp))
-                Text(unit, color = Dim, fontSize = if (big) 18.sp else 15.sp, modifier = Modifier.padding(bottom = if (big) 12.dp else 5.dp))
+        Box(tap) {
+            if (drawn != null) TileTrace(trace!!, drawn.history, drawn.tick, Modifier.matchParentSize())
+            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                Text(label.uppercase(), color = Dim, fontSize = 12.sp, letterSpacing = 1.sp)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(value, fontSize = if (big) 64.sp else 34.sp, fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace)
+                    Spacer(Modifier.width(6.dp))
+                    Text(unit, color = Dim, fontSize = if (big) 18.sp else 15.sp, modifier = Modifier.padding(bottom = if (big) 12.dp else 5.dp))
+                }
+                if (sub != null) Text(sub, color = Dim, fontSize = 13.sp)
             }
-            if (sub != null) Text(sub, color = Dim, fontSize = 13.sp)
         }
     }
 }
 
 @Composable
-private fun LiveScreen(ui: Ui, onHold: () -> Unit) {
+private fun LiveScreen(ui: Ui, live: History, onHold: () -> Unit, onTrace: (Trace) -> Unit) {
     val d: LiveData? = ui.live
+    // Hold stops the traces along with the digits, on a copy, so what was on screen stays on screen.
+    val shown = remember(ui.hold) { if (ui.hold) live.freeze() else live }
+    val traces = Traces(shown, rememberTraceTick(running = !ui.hold), onTrace)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -227,38 +245,39 @@ private fun LiveScreen(ui: Ui, onHold: () -> Unit) {
             return@Column
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (ui.hold) "Display held" else "Smoothed, updates about twice a second",
+            Text(if (ui.hold) "Display held" else "Tap a reading to see it over time",
                 Modifier.weight(1f), color = if (ui.hold) Amber else Dim, fontSize = 13.sp)
             OutlinedButton(onClick = onHold) { Text(if (ui.hold) "Resume" else "Hold") }
         }
         Tile("Engine speed", (d.rpm / 10 * 10).toString(), "rpm", Modifier.fillMaxWidth(), big = true,
-            sub = if (d.engineTurning) "Engine turning" else "Engine stopped")
+            sub = if (d.engineTurning) "Engine turning" else "Engine stopped", trace = Trace.RPM, traces = traces)
         LinearProgressIndicator(
             progress = { (d.rpm / 11000f).coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
             color = if (d.rpm > 9500) Red else Green, trackColor = Panel,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("Battery", "%.1f".format(d.batteryV), "V", Modifier.weight(1f))
+            Tile("Battery", "%.1f".format(d.batteryV), "V", Modifier.weight(1f), trace = Trace.BATTERY, traces = traces)
             Tile("Throttle", "%.2f".format(d.tpsVoltsApprox), "V", Modifier.weight(1f),
-                sub = "%.1f°, raw %d".format(MapGrid.throttleDeg(d.tpsRaw), d.tpsRaw) + if (d.throttleAtStop) ", at a stop" else "")
+                sub = "%.1f°, raw %d".format(MapGrid.throttleDeg(d.tpsRaw), d.tpsRaw) + if (d.throttleAtStop) ", at a stop" else "",
+                trace = Trace.THROTTLE, traces = traces)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("Water", d.waterTempC.toString(), "°C", Modifier.weight(1f), sub = "${Scale.cToF(d.waterTempC)} °F")
-            Tile("Air", d.airTempC.toString(), "°C", Modifier.weight(1f), sub = "${Scale.cToF(d.airTempC)} °F")
+            Tile("Water", d.waterTempC.toString(), "°C", Modifier.weight(1f), sub = "${Scale.cToF(d.waterTempC)} °F", trace = Trace.WATER, traces = traces)
+            Tile("Air", d.airTempC.toString(), "°C", Modifier.weight(1f), sub = "${Scale.cToF(d.airTempC)} °F", trace = Trace.AIR, traces = traces)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("Injector", "%.2f".format(d.injectorMs), "ms", Modifier.weight(1f), sub = "horizontal cylinder")
-            Tile("Advance", "%.1f".format(d.advanceDeg), "°", Modifier.weight(1f))
+            Tile("Injector", "%.2f".format(d.injectorMs), "ms", Modifier.weight(1f), sub = "horizontal cylinder", trace = Trace.INJECTOR, traces = traces)
+            Tile("Advance", "%.1f".format(d.advanceDeg), "°", Modifier.weight(1f), trace = Trace.ADVANCE, traces = traces)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tile("Barometer", d.baroMmHg.toString(), "mmHg", Modifier.weight(1f),
-                sub = ui.phoneBaro?.let { m16.core.BaroCheck.brief(d.baroMmHg, it) } ?: "${d.baroMbar} mbar")
+                sub = ui.phoneBaro?.let { m16.core.BaroCheck.brief(d.baroMmHg, it) } ?: "${d.baroMbar} mbar", trace = Trace.BARO, traces = traces)
             Tile("Throttle offset", (d.tpsTrimRaw - 128).toString(), "", Modifier.weight(1f), sub = "raw ${d.tpsTrimRaw.hex2()}h, not the mixture screw")
         }
         if (d.wb1Volts != null || d.wb2Volts != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            LambdaTile("Lambda 1", d.lambda1, d.wb1Volts, ui.wideband[0], Modifier.weight(1f))
-            LambdaTile("Lambda 2", d.lambda2, d.wb2Volts, ui.wideband[1], Modifier.weight(1f))
+            LambdaTile("Lambda 1", d.lambda1, d.wb1Volts, ui.wideband[0], Modifier.weight(1f), Trace.LAMBDA_1, traces)
+            LambdaTile("Lambda 2", d.lambda2, d.wb2Volts, ui.wideband[1], Modifier.weight(1f), Trace.LAMBDA_2, traces)
         }
         Text(
             "ECU polled %.1f times/s   status byte %sh   crank sensor %s".format(ui.pollHz, d.fgstat.hex2(), if (d.crankSensorOk) "ok" else "not seen"),
@@ -273,7 +292,7 @@ private fun LiveScreen(ui: Ui, onHold: () -> Unit) {
 
 /** A wideband reading. Volts are always shown, since they are what was measured; lambda needs a calibration. */
 @Composable
-private fun LambdaTile(label: String, lambda: Double?, volts: Double?, calibration: String?, modifier: Modifier) {
+private fun LambdaTile(label: String, lambda: Double?, volts: Double?, calibration: String?, modifier: Modifier, trace: Trace, traces: Traces) {
     Tile(
         label, lambda?.let { "%.2f".format(it) } ?: "-", "λ", modifier,
         sub = when {
@@ -282,6 +301,7 @@ private fun LambdaTile(label: String, lambda: Double?, volts: Double?, calibrati
             lambda == null -> "%.2f V, outside the controller's range".format(volts)
             else -> "AFR %.1f, %.2f V".format(lambda * WidebandCal.AFR_STOICH, volts)
         },
+        trace = if (lambda != null) trace else null, traces = traces,
     )
 }
 

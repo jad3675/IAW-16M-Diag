@@ -261,4 +261,34 @@ class AppSmokeTest {
         assertEquals(null, DiagViewModel(app).also { it.noteLatest("""{"tag_name":"v99.0.1"}""") }.ui.value.update)
         assertEquals("99.0.2", DiagViewModel(app).also { it.noteLatest("""{"tag_name":"v99.0.2"}""") }.ui.value.update)
     }
+
+    /** Readings are kept as they arrive, and tapping one on the Live tab opens it large. */
+    @Test fun aReadingOpensAsAGraphAndCloses() {
+        val vm = DiagViewModel(ApplicationProvider.getApplicationContext<Application>())
+        compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
+        connectSimulated(vm)
+        waitFor("a few seconds of history") { vm.history.size > 20 }
+        val battery = vm.history.envelope(m16.core.Trace.BATTERY, 60.0, 60).extremes
+        assertNotNull("battery readings were kept", battery)
+        assertTrue("and are the ECU's: $battery", battery!!.first in 11.0..15.0)
+        assertTrue("no lambda on a cable", !vm.history.has(m16.core.Trace.LAMBDA_1))
+        compose.waitForIdle()
+        compose.onNodeWithText("BATTERY").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Freeze").assertExists()
+        compose.onNodeWithText("5 minutes").performClick()
+        compose.onNodeWithText("Freeze").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Resume").assertExists()
+        compose.onNodeWithText("Close").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Freeze").assertDoesNotExist()
+        // Hold freezes the tiles on a copy; readings keep arriving underneath.
+        compose.onNodeWithText("Hold").performClick()
+        compose.waitForIdle()
+        val held = vm.history.size
+        waitFor("readings still arriving while held") { vm.history.size > held }
+        compose.onNodeWithText("Resume").performClick()
+        vm.disconnect()
+    }
 }

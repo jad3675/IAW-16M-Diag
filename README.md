@@ -54,7 +54,7 @@ Known unknowns:
 
 | Tab | What you get |
 |---|---|
-| **Live** | RPM, throttle (volts and degrees), injector time, spark advance, water and air temperature, barometer (with the phone's own beside it, on phones that have one), battery. Smoothed so it can be read, with a Hold button. |
+| **Live** | RPM, throttle (volts and degrees), injector time, spark advance, water and air temperature, barometer (with the phone's own beside it, on phones that have one), battery. Smoothed so it can be read, with a Hold button. Behind each reading is a faint trace of its last minute; tap one for a large graph of the last one or five minutes, with engine speed behind it. The app keeps those five minutes whether or not a ride is being recorded. |
 | **Record** | CSV logging with GPS speed and accelerometer, a heat map of time spent in each fuel-map cell, 3D map views, saved logs with street-map replay and log-to-log comparison. |
 | **Faults** | Present and stored faults in plain words, with clear. Also checks the ECU's barometer against the phone's, which the ECU cannot do for itself. |
 | **Tests** | Fuel pump, both injectors, both coils, tachometer. Throttle setup lives here too. |
