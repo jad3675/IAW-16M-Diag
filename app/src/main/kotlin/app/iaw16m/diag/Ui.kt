@@ -739,8 +739,27 @@ private fun LogScreen(ui: Ui, vm: DiagViewModel, onShare: () -> Unit) {
                 Info("ECU part number", ui.partNo ?: "not read")
                 Info("Wake-up code", ui.wakeCode ?: "not seen")
                 Info("Line echo", when (ui.echo) { true -> "yes (single-wire K-line)"; false -> "no"; null -> "unknown" })
-                Info("App version", BuildInfo.VERSION + (ui.update?.let { ", $it is out" } ?: ""))
+                Info("App version", BuildInfo.VERSION)
                 val uris = androidx.compose.ui.platform.LocalUriHandler.current
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Updates", color = Dim, fontSize = 13.sp, modifier = Modifier.width(130.dp))
+                    val check = ui.updateCheck
+                    val newer = (check as? UpdateCheck.Available)?.version ?: ui.update
+                    when {
+                        check == UpdateCheck.Checking -> Text("Checking…", fontSize = 13.sp, color = Dim)
+                        newer != null -> {
+                            Text("$newer is out", fontSize = 13.sp, color = Amber, modifier = Modifier.weight(1f, fill = false))
+                            TextButton(onClick = { uris.openUri(BuildInfo.LATEST_RELEASE) }) { Text("Get $newer") }
+                        }
+                        check == UpdateCheck.UpToDate -> Text("Up to date", fontSize = 13.sp, color = Green)
+                        check is UpdateCheck.Failed -> Text(check.why.replaceFirstChar { it.uppercase() }, fontSize = 13.sp, color = Dim,
+                            modifier = Modifier.weight(1f, fill = false))
+                    }
+                    if (check != UpdateCheck.Checking && newer == null) {
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = vm::checkForUpdateNow) { Text("Check for updates") }
+                    }
+                }
                 Row {
                     Text("Source", color = Dim, fontSize = 13.sp, modifier = Modifier.width(130.dp))
                     Text(BuildInfo.REPO.removePrefix("https://"), fontSize = 13.sp, color = Red,

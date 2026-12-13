@@ -291,4 +291,37 @@ class AppSmokeTest {
         compose.onNodeWithText("Resume").performClick()
         vm.disconnect()
     }
+
+    /** The button answers in place, ignores an earlier Skip, and counts as the day's check. */
+    @Test fun checkingForUpdatesByHand() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("settings", 0)
+        prefs.edit().clear().commit()
+        val vm = DiagViewModel(app)
+        compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
+        compose.onAllNodesWithText("Log", substring = true)[0].performClick()
+        compose.onNodeWithText("Check for updates").assertExists()
+
+        vm.answerCheck(DiagViewModel.Fetched.Ok("""{"tag_name":"v${BuildInfo.VERSION}"}"""), now = 1_000L)
+        assertEquals(UpdateCheck.UpToDate, vm.ui.value.updateCheck)
+        assertEquals(1_000L, prefs.getLong("updateChecked", 0L))
+        compose.waitForIdle()
+        compose.onNodeWithText("Up to date").assertExists()
+
+        vm.noteLatest("""{"tag_name":"v99.1.0"}""")
+        vm.skipUpdate()
+        assertEquals(null, vm.ui.value.update)
+        vm.answerCheck(DiagViewModel.Fetched.Ok("""{"tag_name":"v99.1.0"}"""))
+        assertEquals(UpdateCheck.Available("99.1.0"), vm.ui.value.updateCheck)
+        compose.waitForIdle()
+        compose.onNodeWithText("Get 99.1.0").assertExists()
+        compose.onNodeWithText("Check for updates").assertDoesNotExist()
+
+        vm.answerCheck(DiagViewModel.Fetched.Failed("couldn't reach GitHub"), now = 5_000L)
+        assertEquals(UpdateCheck.Failed("couldn't reach GitHub"), vm.ui.value.updateCheck)
+        assertTrue("a failure is not the day's check", prefs.getLong("updateChecked", 0L) != 5_000L)
+        compose.waitForIdle()
+        compose.onNodeWithText("Couldn't reach GitHub").assertExists()
+        compose.onNodeWithText("Check for updates").assertExists()
+    }
 }

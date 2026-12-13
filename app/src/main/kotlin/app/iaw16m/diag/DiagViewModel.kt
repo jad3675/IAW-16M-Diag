@@ -113,6 +113,8 @@ data class Ui(
     val sweep: TpsSweepResult? = null,
     /** A released version later than this one, when there is one and it has not been waved away. */
     val update: String? = null,
+    /** The answer to the last "Check for updates" tap: null before one, while it runs, or once it is stale. */
+    val updateCheck: UpdateCheck? = null,
     /** True when the session runs through the daughter box and not the cable. */
     val viaBox: Boolean = false,
     /** What each of the box's two wideband inputs is set to: a calibration's name, or null for off. */
@@ -121,6 +123,14 @@ data class Ui(
     val lam1Means: FloatArray? = null,
     val lam2Means: FloatArray? = null,
 )
+
+/** What the Log tab's "Check for updates" button found. */
+sealed class UpdateCheck {
+    data object Checking : UpdateCheck()
+    data object UpToDate : UpdateCheck()
+    data class Available(val version: String) : UpdateCheck()
+    data class Failed(val why: String) : UpdateCheck()
+}
 
 class DiagViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(Ui())
@@ -226,21 +236,57 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         val last = prefs.getLong("updateChecked", 0L)
         if (now - last in 0 until Updates.CHECK_EVERY_MS) return
         Thread({
-            val json = runCatching {
-                val c = java.net.URL(BuildInfo.LATEST_RELEASE_API).openConnection() as java.net.HttpURLConnection
-                try {
-                    c.connectTimeout = 8_000
-                    c.readTimeout = 8_000
-                    c.instanceFollowRedirects = false
-                    c.setRequestProperty("Accept", "application/vnd.github+json")
-                    c.setRequestProperty("User-Agent", "app.iaw16m.diag/${BuildInfo.VERSION}")
-                    if (c.responseCode == 404) "" else if (c.responseCode != 200) null
-                    else c.inputStream.use { String(it.readNBytesCompat(200_000), Charsets.UTF_8) }
-                } finally { c.disconnect() }
-            }.getOrNull() ?: return@Thread          // offline or refused: try again next launch
+            val json = (fetchLatest() as? Fetched.Ok)?.json ?: return@Thread   // offline or refused: try again next launch
             prefs.edit().putLong("updateChecked", now).apply()
             noteLatest(json)
         }, "update-check").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * The Log tab's button: ask now, whatever the daily timer says, and answer in place. A version
+     * skipped from the bar is still reported, since tapping the button is asking.
+     */
+    fun checkForUpdateNow() {
+        if (_ui.value.updateCheck == UpdateCheck.Checking) return
+        _ui.update { it.copy(updateCheck = UpdateCheck.Checking) }
+        Thread({ answerCheck(fetchLatest()) }, "update-check-now").apply { isDaemon = true }.start()
+    }
+
+    @VisibleForTesting
+    internal fun answerCheck(got: Fetched, now: Long = System.currentTimeMillis()) {
+        val result = when (got) {
+            is Fetched.Ok -> {
+                prefs.edit().putLong("updateChecked", now).apply()
+                noteLatest(got.json)
+                Updates.newerIn(got.json, BuildInfo.VERSION)?.let { UpdateCheck.Available(it) } ?: UpdateCheck.UpToDate
+            }
+            is Fetched.Failed -> UpdateCheck.Failed(got.why)
+        }
+        if (result is UpdateCheck.Failed) log("Update check: ${result.why}")
+        _ui.update { it.copy(updateCheck = result) }
+    }
+
+    /** One request for GitHub's latest release. No release yet comes back as an empty answer, not a failure. */
+    private fun fetchLatest(): Fetched = runCatching {
+        val c = java.net.URL(BuildInfo.LATEST_RELEASE_API).openConnection() as java.net.HttpURLConnection
+        try {
+            c.connectTimeout = 8_000
+            c.readTimeout = 8_000
+            c.instanceFollowRedirects = false
+            c.setRequestProperty("Accept", "application/vnd.github+json")
+            c.setRequestProperty("User-Agent", "app.iaw16m.diag/${BuildInfo.VERSION}")
+            when (val code = c.responseCode) {
+                200 -> Fetched.Ok(c.inputStream.use { String(it.readNBytesCompat(200_000), Charsets.UTF_8) })
+                404 -> Fetched.Ok("")
+                403, 429 -> Fetched.Failed("GitHub is refusing for now (too many checks from this network); try again in an hour")
+                else -> Fetched.Failed("GitHub answered $code")
+            }
+        } finally { c.disconnect() }
+    }.getOrElse { Fetched.Failed("couldn't reach GitHub") }
+
+    internal sealed class Fetched {
+        data class Ok(val json: String) : Fetched()
+        data class Failed(val why: String) : Fetched()
     }
 
     @VisibleForTesting
@@ -906,7 +952,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.11.0"
+    const val VERSION = "0.11.1"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"

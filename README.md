@@ -259,7 +259,7 @@ the fuel pump to prime again when a test ends.
 
 Once a day, when it is opened, the app asks GitHub whether a later release exists, and says so in a
 line under the connection bar if there is one. "Get" opens the release page in the browser; the
-app does not download or install anything itself. "Skip" silences that version. The request
+app does not download or install anything itself. "Skip" silences that version. To ask straight away, use "Check for updates" on the Log tab; that reports a skipped version too, since tapping it is asking. The request
 carries nothing about the phone, the bike or the logs, and with no network the app simply does not
 ask.
 
