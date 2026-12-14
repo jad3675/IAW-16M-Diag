@@ -72,13 +72,35 @@ card: position, whether the ECU is taking any notice of it, and what it adds to 
 injector time. The ECU ignores the screw until it has been turned by a sixteenth of its travel
 since key-on, which is why a small tweak can appear to do nothing.
 
+### Chip extensions
+
+Everything above works on a stock chip, and always will. A chip of your own can report more, and
+the app looks for it at every connection: if it finds the mark, the extra readings appear; if not,
+nothing changes.
+
+- **Version 1** points the nine spare requests at the mixture screw, as above.
+- **Version 2**, the diagnostic extension, does the same and also makes the ECU answer requests 31h
+  to 4Fh, by moving its request table into empty space and making it longer. Two instructions
+  change, no code is added, and nothing the engine sees is touched. A features byte at 31h says
+  what the chip reports above 30h.
+
+So far that is the coils. The ECU does not use a fixed dwell. It starts from a table by battery
+voltage, then times how long each coil takes to reach its current limit and lengthens or shortens
+that coil's dwell, between 0.8 and 1.6 times the table, to cover it. With the coil readout the
+Tests tab gains an Ignition coils card (dwell, charge time and how far each coil's dwell has moved)
+and the log gains four columns. Useful after fitting different coils. Which coil drives which
+cylinder is not yet known.
+
+The patch scripts are not in this repository, and neither are chip images.
+
 ### Logging
 
 One CSV row per ECU sample, about 15 a second on the cable. Columns:
 
     time_s, rpm, tps_raw, tps_deg, inj_ms, advance_deg, water_c, air_c, baro_mmhg, battery_v,
     fgstat_hex, rpm_cell, tps_cell, gps_kmh, rpm_per_kmh, gps_lat, gps_lon, gps_acc_m,
-    accel_x, accel_y, accel_z, phone_baro_mmhg, mix_screw, baro_raw, lambda_1, lambda_2, wb1_v, wb2_v
+    accel_x, accel_y, accel_z, phone_baro_mmhg, mix_screw, baro_raw, lambda_1, lambda_2, wb1_v, wb2_v,
+    coil1_dwell_ms, coil2_dwell_ms, coil1_charge_ms, coil2_charge_ms
 
 - Engine speed, throttle and injector time are fresh in every row, spark advance in every other row,
   and the slow values (temperatures, barometer, battery) about once a second.
@@ -92,6 +114,8 @@ One CSV row per ECU sample, about 15 a second on the cable. Columns:
   injected a few tenths of a second earlier; the log does not shift it.
 - `mix_screw` is the mixture screw's position, 128 being the middle. It is empty unless the chip in
   the ECU has been changed to report it: see below.
+- `coil1_dwell_ms` to `coil2_charge_ms` are each coil's dwell and charge time, read every couple of
+  seconds. Empty unless the chip carries the coil readout: see Chip extensions.
 - `phone_baro_mmhg` is the phone's own barometer: true local pressure. Not every phone has one, and
   the column is empty on those that do not. The log viewer turns it into height above the start
   and road gradient. A phone out in the airflow reads high at speed, so compare it with the ECU's
@@ -324,7 +348,8 @@ For anyone writing their own tool, this is what the app does on the wire.
 2. The tester sends `0F AA CC` at 1200 baud. The ECU accepts a gap of roughly 85 to 131 ms between
    bytes and nothing else. The app uses 108 ms.
 3. The ECU switches to 7812.5 baud, 8N1.
-4. A request is a single byte, 01h to 30h. The reply is a single byte. No framing, no checksum. On a
+4. A request is a single byte, 01h to 30h (to 4Fh on a chip with the diagnostic extension; a stock
+   chip ignores anything above 30h). The reply is a single byte. No framing, no checksum. On a
    single-wire K-line the tester also reads back its own byte; the app detects that during the
    handshake.
 5. AAh enters test mode, refused while the engine turns. The ECU echoes AAh, then echoes the test

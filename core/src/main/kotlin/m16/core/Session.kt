@@ -2,6 +2,9 @@ package m16.core
 
 import java.util.ArrayDeque
 
+/** How often a session reads a chip's coil readout: twelve requests, and dwell changes slowly. */
+internal const val COIL_EVERY_NANOS = 2_000_000_000L
+
 /** One sample and when it was taken, on this machine's System.nanoTime clock. */
 class Sampled(val data: LiveData, val atNanos: Long)
 
@@ -18,12 +21,19 @@ interface EcuSession {
     val screwReadout: Boolean
     /** The mixture screw as last read, for a chip that reports it. Refreshed about once a second by [next]. */
     val screw: MixtureScrew?
+    val coilReadout: Boolean
+    /** The coils as last read, for a chip that reports them. Refreshed every couple of seconds by [next]. */
+    val coils: CoilReadout?
 
     fun connect(waitForKeyMs: Long, status: (String) -> Unit, cancelled: () -> Boolean = { false })
     fun readPartNumber(): String
     fun readFaults(): FaultReport
-    fun detectScrewReadout(): Boolean
+    /** Looks for what the chip adds to the stock diagnostic table. Call after connecting and after a reconnect. */
+    fun detectExtensions(): Boolean
+    /** The old name, from when the screw was all a chip could add: true if the chip reports the screw. */
+    fun detectScrewReadout(): Boolean = detectExtensions() && screwReadout
     fun readScrew(): MixtureScrew?
+    fun readCoils(): CoilReadout?
     /** The next sample. Blocks until there is one; throws [EcuException] when the ECU has gone quiet. */
     fun next(): Sampled
     /** Call after the ECU has reset, so the next sample starts from a full picture. */
@@ -42,18 +52,26 @@ class CableSession(private val transport: Transport, log: (String) -> Unit = {})
     override var screw: MixtureScrew? = null
         private set
     private var screwReadAt = 0L
+    override var coils: CoilReadout? = null
+        private set
+    private var coilsReadAt = 0L
 
     override val description: String get() = transport.description
     override val echo: Boolean? get() = ecu.echo
     override val wakeCode: ByteArray? get() = ecu.wakeCode
     override val screwReadout: Boolean get() = ecu.screwReadout
+    override val coilReadout: Boolean get() = ecu.coilReadout
 
     override fun connect(waitForKeyMs: Long, status: (String) -> Unit, cancelled: () -> Boolean) =
         ecu.connect(waitForKeyMs, status, cancelled)
     override fun readPartNumber(): String = ecu.readPartNumber()
     override fun readFaults(): FaultReport = ecu.readFaults()
-    override fun detectScrewReadout(): Boolean { screwReadAt = 0L; screw = null; return ecu.detectScrewReadout() }
+    override fun detectExtensions(): Boolean {
+        screwReadAt = 0L; screw = null; coilsReadAt = 0L; coils = null
+        return ecu.detectExtensions()
+    }
     override fun readScrew(): MixtureScrew? = ecu.readScrew()
+    override fun readCoils(): CoilReadout? = ecu.readCoils()
 
     override fun next(): Sampled {
         val polled = poller.next()
@@ -63,7 +81,15 @@ class CableSession(private val transport: Transport, log: (String) -> Unit = {})
             screw = ecu.readScrew()
             screwReadAt = System.nanoTime()
         }
-        return Sampled(if (ecu.screwReadout) polled.copy(screw = screw?.position) else polled, at)
+        // twelve requests, so less often: dwell follows battery voltage and coil temperature, both slow
+        if (ecu.coilReadout && at - coilsReadAt >= COIL_EVERY_NANOS) {
+            coils = ecu.readCoils()
+            coilsReadAt = System.nanoTime()
+        }
+        var d = polled
+        if (ecu.screwReadout) d = d.copy(screw = screw?.position)
+        if (ecu.coilReadout) d = d.copy(coils = coils)
+        return Sampled(d, at)
     }
 
     override fun resetPolling() = poller.reset()
@@ -114,9 +140,11 @@ class BoxSession(
     private var lastSeq = -1
     private var missed = 0
     private var cal: List<WidebandCal?> = listOf(null, null)
-    private val screwReader = ScrewReader({ codes -> readVars(codes) }, log)
+    private val screwReader = ChipExtension({ codes -> readVars(codes) }, log)
     private var screwNow: MixtureScrew? = null
     private var screwReadAt = 0L
+    private var coilsNow: CoilReadout? = null
+    private var coilsReadAt = 0L
 
     // The box's clock set against this machine's: the smallest (arrival - box time) seen lately.
     // Radio delay only ever makes a frame late, so the smallest is the nearest to the truth; the
@@ -138,6 +166,8 @@ class BoxSession(
     override val wakeCode: ByteArray? get() = status?.wakeCode?.map { it.toByte() }?.toByteArray()
     override val screwReadout: Boolean get() = screwReader.present
     override val screw: MixtureScrew? get() = screwNow
+    override val coilReadout: Boolean get() = screwReader.coils
+    override val coils: CoilReadout? get() = coilsNow
 
     // ----------------------------------------------------------------- frames
 
@@ -340,8 +370,12 @@ class BoxSession(
         return Faults.report(raw)
     }
 
-    override fun detectScrewReadout(): Boolean { screwReadAt = 0L; screwNow = null; return screwReader.detect() }
+    override fun detectExtensions(): Boolean {
+        screwReadAt = 0L; screwNow = null; coilsReadAt = 0L; coilsNow = null
+        return screwReader.detect()
+    }
     override fun readScrew(): MixtureScrew? = screwReader.read()
+    override fun readCoils(): CoilReadout? = screwReader.readCoils()
 
     override fun next(): Sampled {
         while (ready.isEmpty()) {
@@ -353,8 +387,15 @@ class BoxSession(
             screwReadAt = System.nanoTime()
             screwNow = screwReader.read()
         }
+        if (screwReader.coils && System.nanoTime() - coilsReadAt >= COIL_EVERY_NANOS) {
+            coilsReadAt = System.nanoTime()
+            coilsNow = screwReader.readCoils()
+        }
         val s = ready.pollFirst()
-        return if (screwReader.present) Sampled(s.data.copy(screw = screwNow?.position), s.atNanos) else s
+        var d = s.data
+        if (screwReader.present) d = d.copy(screw = screwNow?.position)
+        if (screwReader.coils) d = d.copy(coils = coilsNow)
+        return if (d === s.data) s else Sampled(d, s.atNanos)
     }
 
     override fun resetPolling() { ready.clear() }

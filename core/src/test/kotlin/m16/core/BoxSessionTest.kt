@@ -207,6 +207,20 @@ class BoxSessionTest {
         }
     }
 
+    @Test fun readsTheCoilsThroughTheBox() {
+        val sim = idling()
+        sim.coilPatch = true
+        rig(sim) { box, s ->
+            assertTrue(s.detectExtensions())
+            assertTrue(s.coilReadout)
+            assertEquals(listOf(3120, 3280), s.readCoils()!!.dwellUs)
+            repeat(3) { s.next() }
+            assertEquals(listOf(2420, 2660), s.next().data.coils!!.chargeUs)
+            // the box put nothing on the line it should not have
+            assertTrue(box.wire.all { (baud, b) -> SimBox.mayBeSent(baud, b) })
+        }
+    }
+
     @Test fun putsLambdaOnEachSampleFromTheCalibrationInUse() {
         var v2: Int? = 300
         val lines = ArrayList<String>()
@@ -229,7 +243,8 @@ class BoxSessionTest {
             // and the log row carries all four columns
             val row = CsvLog.row(1.0, d, PhoneData()).split(",")
             assertEquals(CsvLog.HEADER.split(",").size, row.size)
-            assertEquals(listOf("0.904", "0.561", "2.500", "0.300"), row.takeLast(4))
+            val at = CsvLog.HEADER.split(",").indexOf("lambda_1")
+            assertEquals(listOf("0.904", "0.561", "2.500", "0.300"), row.subList(at, at + 4))
         }
     }
 }

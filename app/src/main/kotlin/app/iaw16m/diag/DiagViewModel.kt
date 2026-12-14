@@ -34,6 +34,7 @@ import m16.core.BoxSession
 import m16.core.CableSession
 import m16.core.EcuException
 import m16.core.EcuSession
+import m16.core.CoilReadout
 import m16.core.FaultReport
 import m16.core.History
 import m16.core.LinkLostException
@@ -89,6 +90,8 @@ data class Ui(
     val phoneBaro: Double? = null,
     /** The mixture screw, only when the chip in the ECU carries the screw readout patch. */
     val screw: MixtureScrew? = null,
+    /** Coil dwell and charge times, only when the chip carries the coil readout. */
+    val coils: CoilReadout? = null,
     val hasPhoneBaro: Boolean = false,
     val notice: String? = null,
     val heat: FloatArray? = null,
@@ -790,8 +793,8 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(partNo = pn) }
                 }
                 runCatching { session.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
-                runCatching { session.detectScrewReadout() }
-                _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected", screw = null) }
+                runCatching { session.detectExtensions() }
+                _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected", screw = null, coils = null) }
 
                 var fails = 0
                 var firstLogged = false
@@ -809,7 +812,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                         is Cmd.Run -> {
                             doTest(session, cmd.test)
                             session.resetPolling()      // the ECU has just reset, so start from a full sweep
-                            runCatching { session.detectScrewReadout() }   // and has noted afresh where the screw sits
+                            runCatching { session.detectExtensions() }   // and has noted afresh where the screw sits
                             lastSample = 0L
                         }
                         is Cmd.Calibrate -> runCatching { session.recalibrate() }.onFailure { log("Calibration not sent: ${it.message}") }
@@ -820,6 +823,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                         val sampled = got.atNanos
                         val d = got.data
                         val screw = session.screw
+                        val coils = session.coils
                         val cell = if (d.engineTurning) {
                             val rc = MapGrid.rpmCell(d.rpm)
                             val tc = MapGrid.tpsCell(d.tpsRaw)
@@ -860,7 +864,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                             val lam2 = if (d.lambda2 != null || _ui.value.lam2Means != null) lam2Means.snapshot() else null
                             _ui.update {
                                 val base = it.copy(pollHz = rate, rec = recNow, gps = gps, heat = heat, cell = cell,
-                                    phoneBaro = sensors.pressureMmHg(), screw = screw,
+                                    phoneBaro = sensors.pressureMmHg(), screw = screw, coils = coils,
                                     injMeans = injMeans.snapshot(), advMeans = advMeans.snapshot(), lam1Means = lam1, lam2Means = lam2,
                                     sweep = sweep?.result() ?: it.sweep)
                                 if (it.hold) base else base.copy(live = shown)
@@ -886,7 +890,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                                 })
                             }
                             log("Reconnected")
-                            runCatching { session.detectScrewReadout() }
+                            runCatching { session.detectExtensions() }
                             runCatching { session.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
                             _ui.update { it.copy(conn = Conn.CONNECTED, status = "Connected", echo = session.echo) }
                             session.resetPolling()
@@ -952,7 +956,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.11.1"
+    const val VERSION = "0.12.0"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"

@@ -71,6 +71,8 @@ class ScreenshotTest {
         shot("connect")
 
         val sim = SimEcu(lineEcho = true, testTimeScale = 0.3)
+        // a chip with the diagnostic extension, so the Tests tab shows the screw and coil cards
+        sim.screwPatch = true; sim.coilPatch = true; sim.screw = 0x70
         sim.powerOn()
         sim.engineRunning = true
         sim.riding = true

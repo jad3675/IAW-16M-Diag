@@ -40,6 +40,13 @@ class SimEcu(
     @Volatile var screw = 0x80
     @Volatile var screwAtKeyOn = 0x80
     @Volatile var screwInUse = false
+    /** A chip carrying the diagnostic extension (version 2), which adds the coil readout above 30h. */
+    @Volatile var coilPatch = false
+    @Volatile var coilDwellTicks = intArrayOf(1560, 1640)
+    @Volatile var coilChargeTicks = intArrayOf(1210, 1330)
+    @Volatile var coilMultiplier = intArrayOf(0xA0, 0xA8)
+    @Volatile var dwellBase = 39
+    private val lastAnswered: Int get() = if (coilPatch) Var.LAST_VALID else Var.LAST_STOCK
     @Volatile var sensorsUnplugged = false
     private var ecuBaud = 1200
     private var connectIdx = 0
@@ -137,17 +144,31 @@ class SimEcu(
             Var.SAVED_SENSOR_SIGN -> savedSensorSign
             in Var.PART_NO_FIRST..Var.PART_NO_LAST -> partNo.padEnd(11)[code - Var.PART_NO_FIRST].code
             // the nine spare requests: one and the same byte from a stock chip, the screw from a patched one
-            in Var.SCREW..Var.SCREW_OFF -> if (!screwPatch) 0x00 else when (code) {
+            in Var.SCREW..Var.SCREW_OFF -> if (!screwPatch && !coilPatch) 0x00 else when (code) {
                 Var.SCREW -> screw
                 Var.SCREW_KNEE_HI -> 0x20
                 Var.SCREW_AT_KEY_ON -> screwAtKeyOn
                 Var.SCREW_IN_USE -> if (screwInUse || kotlin.math.abs(screw - screwAtKeyOn) > MixtureScrew.ARM_COUNTS) { screwInUse = true; 0xFF } else 0
                 Var.PATCH_MARK_1 -> 0x16
                 Var.PATCH_MARK_2 -> 0x4D
-                Var.PATCH_VERSION -> 0x01
+                Var.PATCH_VERSION -> if (coilPatch) 0x02 else 0x01
                 Var.SCREW_GAIN -> 0x80
                 else -> 0x00
             }
+            Var.PATCH_FEATURES -> (if (screwPatch) 0x01 else 0) or 0x02
+            Var.PATCH_TOP -> Var.LAST_VALID
+            Var.COIL1_DWELL -> coilDwellTicks[0] shr 8
+            Var.COIL1_DWELL + 1 -> coilDwellTicks[0] and 0xFF
+            Var.COIL2_DWELL -> coilDwellTicks[1] shr 8
+            Var.COIL2_DWELL + 1 -> coilDwellTicks[1] and 0xFF
+            Var.COIL1_CHARGE -> coilChargeTicks[0] shr 8
+            Var.COIL1_CHARGE + 1 -> coilChargeTicks[0] and 0xFF
+            Var.COIL2_CHARGE -> coilChargeTicks[1] shr 8
+            Var.COIL2_CHARGE + 1 -> coilChargeTicks[1] and 0xFF
+            Var.COIL1_MULT -> coilMultiplier[0]
+            Var.COIL2_MULT -> coilMultiplier[1]
+            Var.DWELL_BASE -> dwellBase
+            Var.COIL_STATUS -> 0x01
             else -> 0
         } and 0xFF
     }
@@ -207,7 +228,7 @@ class SimEcu(
                 testEndsAt = now() + ms(testDurationMs(b))
                 return
             }
-            if (b in 1..Var.LAST_VALID) ecuSend(variable(b))
+            if (b in 1..lastAnswered) ecuSend(variable(b))
             return
         }
         if (b == 0xAA) {
@@ -217,7 +238,7 @@ class SimEcu(
             testCode = 0
             return
         }
-        if (b in 1..Var.LAST_VALID) ecuSend(variable(b))
+        if (b in 1..lastAnswered) ecuSend(variable(b))
     }
 
     // -------------------------------------------------------------- Transport

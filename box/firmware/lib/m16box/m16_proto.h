@@ -11,7 +11,9 @@ namespace var {
 constexpr uint8_t REV_MSB = 0x01, REV_LSB = 0x02, INJ_MSB = 0x03, INJ_LSB = 0x04;
 constexpr uint8_t ADVANCE = 0x05, BARO = 0x06, AIR_TEMP = 0x07, WATER_TEMP = 0x08;
 constexpr uint8_t TPS = 0x09, BATTERY = 0x0A, TPS_TRIM = 0x0F, FGSTAT = 0x13;
-constexpr uint8_t FIRST = 0x01, LAST = 0x30;
+// 31h..4Fh answer only on a chip carrying the diagnostic extension; a stock chip stays silent,
+// and the phone only asks for them after finding the extension's mark.
+constexpr uint8_t FIRST = 0x01, LAST = 0x4F;
 }  // namespace var
 
 constexpr uint8_t FGSTAT_ENGINE_TURNING = 0x02;

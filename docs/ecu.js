@@ -45,11 +45,21 @@
     return (c ^ -1) >>> 0;
   }
 
+  // The diagnostic extension (version 2) changes three bytes of the 061 build's request handler:
+  // the highest request it answers (8654) and where its table is (8658). Put back as stock for
+  // the check, so a patched chip is still recognised; nothing the engine sees depends on them.
+  const EXTENSION_BYTES = [[0x8654, 0x30, 0x4F], [0x8658, 0x83, 0xFC], [0x8659, 0xF1, 0x00]];
+
   /** Which build a chip image carries, or null. bytes: 32K or 64K. */
   function identify(bytes) {
     if (!bytes || (bytes.length !== 0x8000 && bytes.length !== 0x10000)) return null;
     const off = bytes.length - 0x10000;         // so that ECU address a is bytes[a + off]
     for (const b of BUILDS) if (crc32(bytes, b.from + off, b.to + off) === b.crc) return b;
+    if (EXTENSION_BYTES.every(([a, , ext]) => bytes[a + off] === ext)) {
+      const stock = Uint8Array.from(bytes);
+      for (const [a, was] of EXTENSION_BYTES) stock[a + off] = was;
+      for (const b of BUILDS) if (crc32(stock, b.from + off, b.to + off) === b.crc) return b;
+    }
     return null;
   }
 

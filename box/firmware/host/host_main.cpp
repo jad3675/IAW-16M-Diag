@@ -292,7 +292,7 @@ struct FuzzLink : Link {
 bool wireByteAllowed(Baud baud, uint8_t b) {
     if (b == 0x8E || b == 0x8F) return false;
     if (baud == Baud::Init1200) return b == 0x0F || b == 0xAA || b == 0xCC;
-    if (b >= 0x01 && b <= 0x30) return true;
+    if (b >= 0x01 && b <= 0x4F) return true;
     if (b == 0xAA || b == 0xFF) return true;
     return b == 0x80 || b == 0x81 || b == 0x82 || b == 0x83 || b == 0x84 || b == 0x86 || b == 0x87;
 }
@@ -306,7 +306,7 @@ int selftest() {
             if (LineGuard::allowed(m, uint8_t(b))) allowed++;
             if (b == 0x8E || b == 0x8F) CHECK(!LineGuard::allowed(m, uint8_t(b)), "guard lets %02X through in mode %d", b, int(m));
         }
-        int expect = m == LineGuard::Mode::Init ? 3 : m == LineGuard::Mode::Diag ? 0x30 + 1 : m == LineGuard::Mode::TestArmed ? 7 + 1 : 1;
+        int expect = m == LineGuard::Mode::Init ? 3 : m == LineGuard::Mode::Diag ? 0x4F + 1 : m == LineGuard::Mode::TestArmed ? 7 + 1 : 1;
         CHECK(allowed == expect, "mode %d allows %d bytes, expected %d", int(m), allowed, expect);
     }
     for (int b = 0x80; b <= 0x8F; b++) {

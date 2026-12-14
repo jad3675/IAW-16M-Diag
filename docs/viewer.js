@@ -28,6 +28,9 @@
     { key: 'lambda_1', label: 'Lambda 1', unit: 'λ', digits: 2 },
     { key: 'lambda_2', label: 'Lambda 2', unit: 'λ', digits: 2 },
     { key: 'speed_shown', label: 'Road speed', get unit() { return U.speed; }, digits: 0, min: 0 },
+    // only in logs from a chip with the coil readout (diagnostic extension); read every couple of seconds
+    { key: 'coil1_dwell_ms', label: 'Coil 1 dwell', unit: 'ms', digits: 2, min: 0 },
+    { key: 'coil2_dwell_ms', label: 'Coil 2 dwell', unit: 'ms', digits: 2, min: 0 },
     // only in logs from a phone with a barometer
     { key: 'height_shown', label: 'Height above start', get unit() { return U.height; }, digits: 0 },
   ];

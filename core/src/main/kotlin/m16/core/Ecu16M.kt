@@ -341,16 +341,25 @@ class Ecu16M(
 
     private var baroCounts = 0
 
-    private val screw = ScrewReader({ codes -> codes.associateWith { readVar(it) } }, log)
+    private val extension = ChipExtension({ codes -> codes.associateWith { readVar(it) } }, log)
 
-    /** True once [detectScrewReadout] has found a chip that reports the mixture screw. */
-    val screwReadout: Boolean get() = screw.present
+    /** True once [detectExtensions] has found a chip that reports the mixture screw. */
+    val screwReadout: Boolean get() = extension.present
 
-    /** See [ScrewReader.detect]. */
-    fun detectScrewReadout(): Boolean = screw.detect()
+    /** True once [detectExtensions] has found a chip that reports the coils. */
+    val coilReadout: Boolean get() = extension.coils
+
+    /** See [ChipExtension.detect]. */
+    fun detectExtensions(): Boolean = extension.detect()
+
+    /** The old name, from when the screw was all a chip could add. */
+    fun detectScrewReadout(): Boolean = detectExtensions() && screwReadout
 
     /** The screw as it stands now, or null when the chip cannot report it. Two requests. */
-    fun readScrew(): MixtureScrew? = screw.read()
+    fun readScrew(): MixtureScrew? = extension.read()
+
+    /** The coils as they stand now, or null when the chip cannot report them. */
+    fun readCoils(): CoilReadout? = extension.readCoils()
 
     fun readPartNumber(): String {
         val sb = StringBuilder()

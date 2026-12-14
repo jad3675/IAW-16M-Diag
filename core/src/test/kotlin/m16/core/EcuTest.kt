@@ -572,8 +572,8 @@ class EcuTest {
         // the phone's pressure has its own column, empty when the phone has no sensor
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,,,,,,"))
-        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,,,,,,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,,,,,,,,,,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,,,,,,,,,,"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
         assertTrue(CsvLog.HEADER.contains(",phone_baro_mmhg"))
     }
@@ -590,7 +590,7 @@ class EcuTest {
         val e = Ecu16M(sim) { lines += it }
         e.connect(5_000, {})
         assertTrue(e.detectScrewReadout())
-        assertTrue(lines.any { it.contains("Chip reports the mixture screw") && it.contains("ignored by the ECU") }, lines.joinToString())
+        assertTrue(lines.any { it.startsWith("Mixture screw:") && it.contains("ignored by the ECU") }, lines.joinToString())
         val untouched = e.readScrew()!!
         assertEquals(false, untouched.inUse)
         assertEquals(0.0, untouched.trimMs(1100))
@@ -610,8 +610,8 @@ class EcuTest {
         // the position has its own column in a log row, empty from a stock chip
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227,,,,"))
-        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw,lambda_1,lambda_2,wb1_v,wb2_v"))
+        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227,,,,,,,,"))
+        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw,lambda_1,lambda_2,wb1_v,wb2_v,coil1_dwell_ms,coil2_dwell_ms,coil1_charge_ms,coil2_charge_ms"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
     }
 
@@ -633,5 +633,51 @@ class EcuTest {
         assertNull(Updates.newerIn("""{"message":"Not Found"}""", "0.9.0"))
         assertNull(Updates.newerIn("<html>captive portal</html>", "0.9.0"))
         assertNull(Updates.newerIn("""{"tag_name":"v9.9.9\" onclick"}""", "0.9.0"))
+    }
+
+    @Test fun coilsAreReadOnlyFromAChipWithTheExtension() {
+        // stock: the mark is absent, and nothing above 30h is ever asked for (a stock chip would not answer)
+        val stock = SimEcu(lineEcho = true); stock.powerOn()
+        val asked = mutableListOf<String>()
+        val a = Ecu16M(stock) { asked += it }
+        a.connect(5_000, {})
+        assertEquals(false, a.detectExtensions())
+        assertEquals(null, a.readCoils())
+        assertFailsWith<EcuException> { a.readVar(Var.COIL1_DWELL) }        // and indeed it does not
+        // version 1, screw only: no coils, and still nothing above 30h
+        val v1 = SimEcu(lineEcho = true); v1.screwPatch = true; v1.powerOn()
+        val b = Ecu16M(v1) {}
+        b.connect(5_000, {})
+        assertTrue(b.detectExtensions())
+        assertTrue(b.screwReadout)
+        assertEquals(false, b.coilReadout)
+        // version 2: both
+        val sim = SimEcu(lineEcho = true); sim.screwPatch = true; sim.coilPatch = true; sim.powerOn()
+        val lines = mutableListOf<String>()
+        val e = Ecu16M(sim) { lines += it }
+        e.connect(5_000, {})
+        assertTrue(e.detectExtensions())
+        assertTrue(e.screwReadout && e.coilReadout)
+        assertTrue(lines.any { it.startsWith("Chip extension version 2: mixture screw and coil dwell") }, lines.joinToString())
+        assertTrue(lines.any { it.startsWith("Coils: dwell 3.12 and 3.28 ms") }, lines.joinToString())
+        val c = e.readCoils()!!
+        assertEquals(listOf(3120, 3280), c.dwellUs)
+        assertEquals(listOf(2420, 2660), c.chargeUs)
+        assertEquals(3120, c.fixedDwellUs)                                    // 39 x 40 x 2 us: what A0h gives
+        assertEquals(1.0, c.share(0)); assertEquals(1.05, c.share(1))
+        assertTrue(c.describe(1).contains("105%"), c.describe(1))
+        sim.coilMultiplier = intArrayOf(0xFF, 0x80)
+        val d = e.readCoils()!!
+        assertTrue(d.atCeiling(0) && d.describe(0).contains("longest"))
+        assertTrue(d.atFloor(1) && d.describe(1).contains("shortest"))
+        // a session samples them every couple of seconds, and they go into the log
+        val s = CableSession(SimEcu(lineEcho = true).apply { coilPatch = true; powerOn() })
+        s.connect(5_000, {})
+        assertTrue(s.detectExtensions())
+        assertEquals(false, s.screwReadout)                                   // extension without the screw
+        val got = s.next().data
+        assertEquals(3120, got.coils!!.dwellUs[0])
+        assertTrue(CsvLog.row(1.0, got, PhoneData()).endsWith(",3.120,3.280,2.420,2.660"))
+        s.close()
     }
 }

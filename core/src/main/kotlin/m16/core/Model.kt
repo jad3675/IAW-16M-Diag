@@ -42,7 +42,22 @@ object Var {
     const val SAVED_SENSOR_SIGN = 0x2E
     const val SAVED_OUTPUT_SIGN = 0x2F
     const val SAVED_FUNCTION_FLAGS = 0x30
-    const val LAST_VALID = 0x30
+    /** The last request a stock chip answers. Above it a stock chip stays silent. */
+    const val LAST_STOCK = 0x30
+    // 31h to 4Fh answer only on a chip carrying the diagnostic extension (version 2 of the patch
+    // above), which moves the request table to free space and makes it longer. Ask for them only
+    // after [ChipExtension.detect] has found it: a stock chip gives no reply at all.
+    const val PATCH_FEATURES = 0x31   // bit 0 screw readout, bit 1 coil readout
+    const val PATCH_TOP = 0x32        // the highest request the chip answers
+    const val COIL1_DWELL = 0x33      // 16-bit, 2 us steps: coil 1 (output compare 2) dwell
+    const val COIL2_DWELL = 0x35      // coil 2 (output compare 4)
+    const val COIL1_CHARGE = 0x37     // 16-bit, 2 us steps: coil on to the driver's current-limit signal
+    const val COIL2_CHARGE = 0x39
+    const val COIL1_MULT = 0x3B       // dwell multiplier, 80h..FFh; A0h gives the fixed dwell
+    const val COIL2_MULT = 0x3C
+    const val DWELL_BASE = 0x3D       // dwell for this battery voltage: dwell = multiplier x base / 4
+    const val COIL_STATUS = 0x3E      // bit 0: the multipliers are in use
+    const val LAST_VALID = 0x4F
 }
 
 const val TEMP_OFFSET_C = 55
@@ -68,6 +83,8 @@ data class LiveData(
     val wb2Volts: Double? = null,
     val lambda1: Double? = null,
     val lambda2: Double? = null,
+    /** Coil dwell and charge times, only from a chip with the coil readout. Refreshed every couple of seconds. */
+    val coils: CoilReadout? = null,
 ) {
     val tpsVoltsApprox: Double get() = tpsRaw * ADC_VOLTS_PER_COUNT
     val baroMbar: Int get() = Math.round(baroMmHg * 1.33322).toInt()
@@ -264,12 +281,77 @@ data class WidebandCal(val label: String, val v1: Double, val lambda1: Double, v
 }
 
 /**
- * Reads the mixture screw from a chip carrying the screw readout patch. [readMany] fetches request
- * codes in the order given, however the ECU is reached.
+ * How the ECU is treating its two ignition coils, from a chip with the coil readout (diagnostic
+ * extension, feature bit 1). Times are in microseconds.
+ *
+ * What the program does, read from its code: a fixed dwell from battery voltage (a table from 8 to
+ * 15 V, times 40, in 2 us steps) to start with. The coil drivers then signal the processor when a
+ * coil reaches its current limit, and the time from switching the coil on is kept for each coil.
+ * Each coil's multiplier moves a step at a time between 80h and FFh so the dwell covers that time:
+ * A0h is the fixed dwell, 80h is 0.8 of it, FFh 1.6. The same timing raises the coil faults: a
+ * coil that charges too fast is shorted, one that takes too long is not charging.
  */
-class ScrewReader(private val readMany: (List<Int>) -> Map<Int, Int>, private val log: (String) -> Unit = {}) {
+data class CoilReadout(
+    val dwellUs: List<Int>,
+    val chargeUs: List<Int>,
+    val multiplier: List<Int>,
+    val base: Int,
+    val adaptive: Boolean,
+) {
+    /** The fixed dwell for the present battery voltage, the one a multiplier of A0h gives. */
+    val fixedDwellUs: Int get() = base * 40 * 2
+    /** A multiplier as a share of the fixed dwell: 1.0 at A0h. */
+    fun share(coil: Int): Double = multiplier[coil] / 160.0
+    /** True if the coil has reached its current limit with time to spare: the multiplier sits at its floor. */
+    fun atFloor(coil: Int): Boolean = multiplier[coil] <= 0x80
+    /** True if the dwell has gone as long as the program allows it. */
+    fun atCeiling(coil: Int): Boolean = multiplier[coil] >= 0xFF
+
+    fun describe(coil: Int): String = when {
+        !adaptive -> "Fixed dwell from battery voltage; the program is not adjusting it."
+        chargeUs[coil] == 0 -> "No charge time measured yet."
+        atCeiling(coil) -> "Dwell is at the longest the program allows. The coil is slow to reach its current limit."
+        atFloor(coil) -> "Dwell is at the shortest the program allows. The coil reaches its current limit with time to spare."
+        multiplier[coil] == 0xA0 -> "Dwell at the fixed value: this coil needs neither more nor less."
+        else -> "Dwell set to %.0f%% of the fixed value to suit this coil.".format(share(coil) * 100)
+    }
+
+    companion object {
+        /** From the request values, two bytes high first for the words. */
+        fun from(v: Map<Int, Int>, base: Int, adaptive: Boolean): CoilReadout {
+            fun w(hi: Int) = ((v[hi] ?: 0) shl 8) or (v[hi + 1] ?: 0)
+            return CoilReadout(
+                dwellUs = listOf(w(Var.COIL1_DWELL) * 2, w(Var.COIL2_DWELL) * 2),
+                chargeUs = listOf(w(Var.COIL1_CHARGE) * 2, w(Var.COIL2_CHARGE) * 2),
+                multiplier = listOf(v[Var.COIL1_MULT] ?: 0, v[Var.COIL2_MULT] ?: 0),
+                base = base, adaptive = adaptive,
+            )
+        }
+    }
+}
+
+/**
+ * What a chip adds to the stock diagnostic table, and the means to read it. Nothing here is ever
+ * needed: a stock chip reports everything the app relies on, and the extra cards only appear when
+ * [detect] finds the chip's mark. [readMany] fetches request codes in the order given, however the
+ * ECU is reached.
+ *
+ *  * Version 1 (screw readout): requests 22h to 2Ah carry the mixture screw.
+ *  * Version 2 (diagnostic extension): the same, plus requests 31h to 4Fh, with a features byte
+ *    at 31h saying what the chip reports there.
+ */
+class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private val log: (String) -> Unit = {}) {
+    /** The version of the chip's extension, 0 for a stock chip or before [detect]. */
+    var version = 0
+        private set
+    /** The highest request the chip answers. */
+    var top = Var.LAST_STOCK
+        private set
     /** True once [detect] has found a chip that reports the mixture screw. */
     var present = false
+        private set
+    /** True once [detect] has found a chip that reports the coils. */
+    var coils = false
         private set
     private var atKeyOn = 0
     private var gain = 0x80
@@ -277,28 +359,48 @@ class ScrewReader(private val readMany: (List<Int>) -> Map<Int, Int>, private va
     private var kneeHi = 0
 
     /**
-     * Looks for the screw readout patch. In a stock chip requests 26h and 27h return the same
-     * byte, so the two-byte mark cannot turn up by accident. Call once after connecting, and
-     * again after a reconnect: the key-on position is new after every power cycle.
+     * Looks for the chip's mark. In a stock chip requests 26h and 27h return the same byte, so the
+     * two-byte mark cannot turn up by accident. Call once after connecting, and again after a
+     * reconnect: the screw's key-on position is new after every power cycle, and the chip may
+     * have been changed.
      */
     fun detect(): Boolean {
-        present = false
+        present = false; coils = false; version = 0; top = Var.LAST_STOCK
         val mark = readMany(listOf(Var.PATCH_MARK_1, Var.PATCH_MARK_2))
         if (mark[Var.PATCH_MARK_1] != 0x16 || mark[Var.PATCH_MARK_2] != 0x4D) {
-            log("Stock diagnostic table: this chip does not report the mixture screw")
+            log("Stock diagnostic table: no screw or coil readout in this chip")
             return false
         }
         val v = readMany(listOf(Var.PATCH_VERSION, Var.SCREW_AT_KEY_ON, Var.SCREW_GAIN, Var.SCREW_OFF, Var.SCREW_KNEE_HI))
+        version = v.getValue(Var.PATCH_VERSION)
+        var features = 0x01
+        if (version >= 2) {
+            val x = readMany(listOf(Var.PATCH_FEATURES, Var.PATCH_TOP))
+            features = x.getValue(Var.PATCH_FEATURES)
+            top = x.getValue(Var.PATCH_TOP).coerceIn(Var.LAST_STOCK, Var.LAST_VALID)
+        }
         atKeyOn = v.getValue(Var.SCREW_AT_KEY_ON)
         gain = v.getValue(Var.SCREW_GAIN)
         allowed = v.getValue(Var.SCREW_OFF) == 0
         kneeHi = v.getValue(Var.SCREW_KNEE_HI)
-        present = true
-        val now = read()
-        log("Chip reports the mixture screw (readout version ${v[Var.PATCH_VERSION]}): position ${now?.position?.hex2()}h, " +
-            "${atKeyOn.hex2()}h at key-on, ${if (now?.inUse == true) "in use" else "ignored by the ECU"}, " +
-            "gain ${gain.hex2()}h, knee ${now?.kneeRpm} rpm" + if (allowed) "" else ", switched off in this chip")
-        return true
+        present = features and 0x01 != 0
+        coils = features and 0x02 != 0 && top >= Var.COIL_STATUS
+        log("Chip extension version $version: " + listOfNotNull(
+            if (present) "mixture screw" else null, if (coils) "coil dwell" else null,
+        ).joinToString(" and ").ifEmpty { "nothing this app knows" } + if (version >= 2) ", requests up to ${top.hex2()}h" else "")
+        if (present) {
+            val now = read()
+            log("Mixture screw: position ${now?.position?.hex2()}h, ${atKeyOn.hex2()}h at key-on, " +
+                "${if (now?.inUse == true) "in use" else "ignored by the ECU"}, gain ${gain.hex2()}h, knee ${now?.kneeRpm} rpm" +
+                if (allowed) "" else ", switched off in this chip")
+        }
+        if (coils) readCoils()?.let { c ->
+            log("Coils: dwell %.2f and %.2f ms, charge %.2f and %.2f ms, multipliers %s and %s, fixed dwell %.2f ms%s".format(
+                c.dwellUs[0] / 1000.0, c.dwellUs[1] / 1000.0, c.chargeUs[0] / 1000.0, c.chargeUs[1] / 1000.0,
+                c.multiplier[0].hex2() + "h", c.multiplier[1].hex2() + "h", c.fixedDwellUs / 1000.0,
+                if (c.adaptive) "" else ", adjustment not in use"))
+        }
+        return present || coils
     }
 
     /** The screw as it stands now, or null when the chip cannot report it. Two requests. */
@@ -309,5 +411,13 @@ class ScrewReader(private val readMany: (List<Int>) -> Map<Int, Int>, private va
             position = v.getValue(Var.SCREW), atKeyOn = atKeyOn, inUse = v.getValue(Var.SCREW_IN_USE) != 0,
             gain = gain, allowedByChip = allowed, kneeHi = kneeHi,
         )
+    }
+
+    /** The coils as they stand now, or null when the chip cannot report them. Twelve requests. */
+    fun readCoils(): CoilReadout? {
+        if (!coils) return null
+        val codes = (Var.COIL1_DWELL..Var.COIL_STATUS).toList()
+        val v = readMany(codes)
+        return CoilReadout.from(v, base = v.getValue(Var.DWELL_BASE), adaptive = v.getValue(Var.COIL_STATUS) and 0x01 != 0)
     }
 }

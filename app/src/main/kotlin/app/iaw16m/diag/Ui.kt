@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import m16.core.ActuatorTest
 import m16.core.Fault
+import m16.core.CoilReadout
 import m16.core.History
 import m16.core.LiveData
 import m16.core.Trace
@@ -150,6 +151,34 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
         ui.compare?.let { CompareScreen(it, vm::closeCompare) }
         if (ui.throttle) ThrottleScreen(ui, vm)
         openTrace?.let { name -> Trace.entries.firstOrNull { it.name == name } }?.let { TraceScreen(it, vm.history) { openTrace = null } }
+    }
+}
+
+/** Dwell and charge time for each coil, from a chip with the coil readout. */
+@Composable
+private fun CoilCard(co: CoilReadout) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Ignition coils", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            for (i in 0..1) {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text("Coil ${i + 1}", color = Dim, fontSize = 13.sp, modifier = Modifier.width(56.dp))
+                    Text("%.2f".format(co.dwellUs[i] / 1000.0), fontSize = 24.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace)
+                    Text(" ms dwell", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 3.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text(if (co.chargeUs[i] == 0) "-" else "%.2f".format(co.chargeUs[i] / 1000.0), fontSize = 18.sp, fontFamily = FontFamily.Monospace)
+                    Text(" ms to charge", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 2.dp))
+                }
+                Text(co.describe(i), fontSize = 13.sp,
+                    color = if (co.adaptive && (co.atCeiling(i))) Amber else Color.Unspecified)
+            }
+            Text(
+                "Fixed dwell at this battery voltage: %.2f ms. Charge time is how long each coil takes to reach the driver's current limit; ".format(co.fixedDwellUs / 1000.0) +
+                    "the ECU stretches or shortens dwell, between 0.8 and 1.6 times the fixed value, to cover it. " +
+                    "Which coil is which cylinder is not yet known.",
+                color = Dim, fontSize = 12.sp,
+            )
+        }
     }
 }
 
@@ -671,6 +700,7 @@ private fun TestScreen(ui: Ui, vm: DiagViewModel) {
                 }
             }
         }
+        ui.coils?.let { co -> item { CoilCard(co) } }
         item {
             Hint(
                 "Actuator tests only run with the engine stopped. The ECU shuts its outputs down for the test and resets itself afterwards, " +
