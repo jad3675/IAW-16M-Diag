@@ -29,18 +29,10 @@ SYMS = [
         [("4", "TX"), ("1", "RX"), ("8", "LI"), ("2", "LO")], [("7", "VS"), ("6", "K"), ("3", "VCC"), ("5", "GND")],
         ptype={"4": "input", "1": "output", "8": "input", "2": "output", "7": "power_in", "6": "bidirectional",
                "3": "power_in", "5": "power_in"}),
-    sym("ADS1115_Board", "U", "Connector_PinHeader_2.54mm:PinHeader_1x10_P2.54mm_Vertical",
-        [("1", "VDD"), ("2", "GND"), ("3", "SCL"), ("4", "SDA"), ("5", "ADDR")],
-        [("6", "ALRT"), ("7", "A0"), ("8", "A1"), ("9", "A2"), ("10", "A3")], width=15.24),
-    sym("MAX3232_Board", "U", "Connector_PinHeader_2.54mm:PinHeader_1x10_P2.54mm_Vertical",
-        [("5", "VCC"), ("6", "GND"), ("7", "T1IN"), ("8", "T2IN"), ("9", "R1OUT"), ("10", "R2OUT")],
-        [("1", "T1OUT"), ("2", "T2OUT"), ("3", "R1IN"), ("4", "R2IN")], width=15.24),
     sym("Prog_Header", "J", "Connector_PinHeader_2.54mm:PinHeader_1x06_P2.54mm_Vertical", [],
         [("1", "GND"), ("2", "TXD0"), ("3", "RXD0"), ("4", "EN"), ("5", "IO0"), ("6", "3V3")], width=10.16),
-    sym("Wire_Power", "J", "", [], [("1", "+12V"), ("2", "GND")], width=10.16),
-    sym("Wire_Bike", "J", "", [], [("1", "L"), ("2", "GND"), ("3", "K")], width=10.16),
-    sym("Wire_Wideband", "J", "", [], [("1", "WB1"), ("2", "WB1 RET"), ("3", "WB2"), ("4", "WB2 RET")], width=12.7),
-    sym("Wire_AiM", "J", "", [], [("1", "RS232 TX"), ("2", "GND")], width=12.7),
+    sym("Panel_Header", "J", "Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical", [],
+        [("1", "BUTTON"), ("2", "GND"), ("3", "LED"), ("4", "GND")], width=10.16),
 ]
 
 def write(path):

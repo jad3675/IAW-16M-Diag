@@ -11,40 +11,43 @@ OX, OY = 100.0, 100.0       # where the board sits on KiCad's page
 EDGE = 2.5                  # the extrusion's slots grip the long edges: nothing within this
 
 # ref: (x, y, rotation). x runs along the box, antenna end at x = 0, wire end at x = L.
+TERM_X, TERM_Y0, TERM_PITCH = 105.0, 9.3, 7.1   # terminal blocks, wire entry facing the end panel
+TERMS = ["J3", "J9", "J2", "J8", "J4", "J1"]      # top to bottom
 PLACE = {
     "U6": (12.75, 25.0, 90),
-    "J5": (8.5, 5.0, 90), "SW2": (13.0, 8.5, 0), "R13": (24.0, 10.5, 90),
-    "C9": (8.0, 38.5, 90), "C10": (10.6, 38.5, 90), "R12": (14.0, 37.0, 0), "C11": (14.0, 39.6, 0),
-    "SW1": (17.5, 41.0, 0), "D3": (8.0, 44.5, 0), "R2": (13.5, 44.5, 90),
-    "U3": (33.0, 4.5, 90), "U4": (54.86, 45.5, 270),
-    # divider rows run A3 at the top to A0 at the bottom, so the four runs from
-    # the ADS1115 header (A0 leftmost) fan out without crossing
-    "R10": (58, 4, 0), "R11": (64, 4, 0), "R8": (58, 8, 0), "R9": (64, 8, 0),
-    "R6": (58, 12, 0), "R7": (64, 12, 0), "R4": (58, 16, 0), "R5": (64, 16, 0),
-    "C6": (70, 4, 0), "C5": (70, 12, 0), "JP2": (76.5, 4, 0), "JP1": (76.5, 12, 0),
-    "U1": (62, 26, 0), "C3": (67.5, 24, 0), "C4": (67.5, 28, 0), "R1": (59, 32.5, 0),
-    "U5": (62, 38.5, 0), "C7": (67.5, 36.5, 0), "C8": (67.5, 40.5, 0), "R3": (59, 44.5, 0),
-    "D2": (75, 45.5, 90), "D1": (79.8, 45.5, 90), "C1": (84.0, 45.5, 0),
-    "U2": (80, 24, 0), "C2": (73.5, 21, 90), "C12": (90.5, 24, 90),
-    "J3": (96, 20.4, 90), "J2": (96, 34, 90), "J1": (96, 45, 90), "J4": (91.5, 16, 90),
+    "J5": (8.5, 5.0, 90), "SW2": (12.5, 10.6, 0), "R13": (19.5, 11.0, 90),
+    "C9": (8.0, 38.5, 90), "C10": (10.6, 38.5, 90), "R12": (14.0, 37.5, 0), "C11": (14.0, 40.0, 0),
+    "SW1": (21.0, 41.5, 0), "D3": (8.8, 44.5, 0), "R2": (12.3, 44.5, 0), "R14": (15.6, 44.5, 90),
+    "J6": (28.0, 45.5, 90),
+    # ADC, with the dividers between it and the wideband terminals
+    "U3": (40.0, 9.0, 0), "C13": (40.0, 12.6, 180), "R15": (31.5, 6.5, 90), "R16": (33.7, 6.5, 90),
+    "R5": (53.0, 4.5, 180), "R4": (58.0, 4.5, 180), "R7": (53.0, 7.5, 180), "R6": (58.0, 7.5, 180),
+    "R9": (53.0, 10.5, 180), "R8": (58.0, 10.5, 180), "R11": (53.0, 13.5, 180), "R10": (58.0, 13.5, 180),
+    "C5": (48.0, 6.0, 90), "C6": (48.0, 12.0, 90), "JP1": (63.0, 7.5, 0), "JP2": (63.0, 13.5, 0),
+    # RS-232
+    "U4": (44.0, 40.0, 0), "C14": (36.5, 36.8, 90), "C15": (36.5, 40.4, 90), "C16": (34.0, 36.8, 90),
+    "C17": (34.0, 41.0, 90), "C18": (50.0, 36.0, 90),
+    # line drivers: L above, K below, each driver -> pull-up -> solder jumper -> terminal
+    "U5": (72.0, 19.0, 0), "C8": (66.0, 20.0, 90), "C7": (78.0, 17.5, 90), "R3": (85.0, 20.0, 0), "JP4": (94.5, 20.0, 0),
+    "U1": (72.0, 29.0, 0), "C4": (66.0, 30.0, 90), "C3": (78.0, 27.5, 90), "R1": (85.0, 30.0, 0), "JP3": (94.5, 30.0, 0),
+    "TP1": (91.0, 33.0, 0), "TP2": (91.0, 17.0, 0), "TP3": (60.0, 22.5, 0), "TP4": (60.0, 27.0, 0),
+    "TP5": (54.0, 34.0, 0), "TP6": (88.5, 36.5, 0), "TP7": (54.0, 29.0, 0),
+    # power
+    "D2": (95.5, 41.5, 90), "D1": (88.6, 45.7, 0), "C1": (79.0, 39.3, 0), "C2": (90.5, 40.0, 90),
+    "U2": (60.0, 45.0, 0), "C12": (71.0, 44.0, 90),
 }
+for _k, _ref in enumerate(TERMS):
+    PLACE[_ref] = (TERM_X, TERM_Y0 + _k * TERM_PITCH, 90)
+# what each terminal pin is, for the silkscreen: (pin 2 above, pin 1 below)
+TERM_LABELS = {"J3": ("WB1-", "WB1"), "J9": ("WB2-", "WB2"), "J2": ("GND", "L"), "J8": ("GND", "K"),
+               "J4": ("GND", "AiM"), "J1": ("GND", "+12V")}
 CLASSES = {  # name: (track, clearance, via dia, via drill)
     "Default": (0.25, 0.2, 0.6, 0.3),
-    "Power": (0.6, 0.25, 0.8, 0.4),
-    "Ground": (0.6, 0.25, 0.8, 0.4),  # left to the pours, not the router
+    "Power": (0.5, 0.2, 0.8, 0.4),
+    "Rail": (0.3, 0.2, 0.6, 0.3),    # 3.3 V and ground: thin enough to leave the 0.5 mm-pitch ADC
     "Line": (0.4, 0.3, 0.8, 0.4),   # K and L carry battery voltage
 }
-NET_CLASS = {n: "Power" for n in POWER_NETS - {"GND"}} | {"GND": "Ground"} | {"KLINE": "Line", "LLINE": "Line", "AIM_232": "Line"}
-
-
-def spread(x, y, rot):
-    """Stretches the layout along the box: room for the router between sections."""
-    if x >= 89: x += 10
-    elif x >= 55: x += 5
-    return x, y, rot
-
-
-PLACE = {r: spread(*p) for r, p in PLACE.items()}
+NET_CLASS = {"VIN": "Power", "V12P": "Power", "+3V3": "Rail", "GND": "Rail"} | {n: "Line" for n in ("KLINE", "LLINE", "K_DRV", "L_DRV", "AIM_232")}
 
 
 def xy(x, y):
@@ -111,10 +114,6 @@ def build(path):
         fp.SetPosition(xy(x, y)); fp.SetOrientationDegrees(rot)
         fp.SetPath(pcbnew.KIID_PATH(f"/{uuids[ref]}"))
         board.Add(fp)
-        if ref == "C1":   # lies flat: the upright-can outline would only mislead
-            for g in fp.GraphicalItems():
-                if g.GetLayer() == pcbnew.F_SilkS:
-                    g.SetLayer(pcbnew.F_Fab)
         ref_t = fp.Reference()
         ref_t.SetTextSize(pcbnew.VECTOR2I(mm(0.8), mm(0.8))); ref_t.SetTextThickness(mm(0.12))
         for pad in fp.Pads():
@@ -131,18 +130,17 @@ def build(path):
     # nothing in the strips the extrusion's slots grip
     rule_area(board, [(0, 0), (L, 0), (L, EDGE), (0, EDGE)], "slot")
     rule_area(board, [(0, W - EDGE), (L, W - EDGE), (L, W), (0, W)], "slot")
-    # C1 lies flat: its body covers this area
-    for a, b in (((86.75, 29.5), (94.75, 29.5)), ((94.75, 29.5), (94.75, 43.5)), ((94.75, 43.5), (86.75, 43.5)), ((86.75, 43.5), (86.75, 29.5))):
-        segment(board, pcbnew.F_SilkS, a, b, 0.15)
-    text(board, pcbnew.F_SilkS, "C1 body", 90.75, 36.5, 1.0)
-    text(board, pcbnew.F_SilkS, "+", 87.2, 45.5, 1.4)   # C1 pad 1
-
-    text(board, pcbnew.F_SilkS, "16M box A", 41.5, 22.0, 1.5)
+    text(board, pcbnew.F_SilkS, "16M box B", 40.0, 22.0, 1.5)
     text(board, pcbnew.F_SilkS, "antenna end", 4.0, 25, 0.8)
     text(board, pcbnew.B_SilkS, "github.com/jad3675/IAW-16M-Diag", 55, 25, 1.2).SetMirrored(True)
-    for i, line in enumerate(("Wires, pad 1 square:", "J1  +12V  GND", "J2  L  GND  K",
-                              "J3  WB1  R1  WB2  R2", "J4  AiM-RS232  GND")):
-        text(board, pcbnew.F_SilkS, line, 41.5, 30 + i * 1.8, 1.0)
+    for k, ref in enumerate(TERMS):
+        y1 = TERM_Y0 + k * TERM_PITCH
+        top, bottom = TERM_LABELS[ref]
+        text(board, pcbnew.F_SilkS, top, 100.2, y1 - 3.5, 0.8)
+        text(board, pcbnew.F_SilkS, bottom, 100.2, y1, 0.8)
+    text(board, pcbnew.F_SilkS, "cut to free L", 94.5, 22.2, 0.8)
+    text(board, pcbnew.F_SilkS, "cut to free K", 96.0, 32.4, 0.7)
+    text(board, pcbnew.F_SilkS, "bridge if no return", 63.0, 16.0, 0.8)
     board.Save(path)
     return board
 

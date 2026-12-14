@@ -17,10 +17,10 @@ def lay(net, pts, layer, width):
         b.Add(t)
 
 
-def via(net, x, y):
+def via(net, x, y, dia=0.8, drill=0.4):
     v = pcbnew.PCB_VIA(b)
     v.SetPosition(pcbnew.VECTOR2I(mm(100 + x), mm(100 + y)))
-    v.SetWidth(mm(0.8)); v.SetDrill(mm(0.4)); v.SetNet(net); v.SetLocked(True)
+    v.SetWidth(mm(dia)); v.SetDrill(mm(drill)); v.SetNet(net); v.SetLocked(True)
     b.Add(v)
 
 
@@ -30,17 +30,35 @@ v33 = b.FindNet("+3V3")
 lay(v33, [(8.76, 33.4), (8.76, 31.0)], pcbnew.F_Cu, 0.6)
 via(v33, 8.76, 31.0)
 lay(v33, [(8.76, 31.0), (28.5, 31.0)], pcbnew.B_Cu, 0.6)   # the router picks it up from here
-# L9637D ground pins (5) each get a via of their own, so the pours always reach them
+via(v33, 28.5, 31.0)
+# ADS1115 (0.5 mm pitch): ground pins 1 and 3 bracketed outside the pads to a via,
+# VDD (pin 8) out through a via to C13 by the bottom layer.
 gnd0 = b.FindNet("GND")
-for x, y in ((67.0, 26.0), (67.0, 38.5)):   # U1, U5 centres; pin 5 is at (+2.475, +1.905)
-    lay(gnd0, [(x + 2.475, y + 1.905), (x + 3.9, y + 1.905)], pcbnew.F_Cu, 0.5)
-    via(gnd0, x + 3.9, y + 1.905)
-# ADS1115 inputs to their dividers: the router keeps losing these along the crowded top edge.
-for net, pin_x, gap_y, row_y in (("A3", 55.86, 6.0, 4.0), ("A2", 53.32, 10.0, 8.0),
-                                 ("A1", 50.78, 14.0, 12.0), ("A0", 48.24, 18.0, 16.0)):
-    lay(b.FindNet(net), [(pin_x, 4.5), (pin_x, gap_y), (65.54, gap_y), (65.54, row_y)], pcbnew.B_Cu, 0.25)
+lay(gnd0, [(37.8, 8.0), (36.7, 8.0), (36.7, 9.0), (37.8, 9.0)], pcbnew.F_Cu, 0.3)
+lay(gnd0, [(36.7, 8.5), (35.6, 8.5)], pcbnew.F_Cu, 0.3)
+via(gnd0, 35.6, 8.5, 0.6, 0.3)
+lay(v33, [(42.2, 9.0), (43.7, 9.0)], pcbnew.F_Cu, 0.3)
+via(v33, 43.7, 9.0, 0.6, 0.3)
+lay(v33, [(43.7, 9.0), (43.7, 12.6)], pcbnew.B_Cu, 0.3)
+via(v33, 43.7, 12.6, 0.6, 0.3)
+lay(v33, [(43.7, 12.6), (40.95, 12.6)], pcbnew.F_Cu, 0.3)
+lay(gnd0, [(39.05, 12.6), (39.05, 14.4)], pcbnew.F_Cu, 0.3)
+via(gnd0, 39.05, 14.4, 0.6, 0.3)
+# 12 V to the two pull-ups, down the bottom layer from the bulk capacitor
+v12 = b.FindNet("V12P")
+for y_pad, y_via in ((20.0, 22.5), (30.0, 32.5)):
+    lay(v12, [(82.04, y_pad), (82.04, y_via)], pcbnew.F_Cu, 0.5)
+    via(v12, 82.04, y_via)
+lay(v12, [(82.04, 22.5), (82.04, 34.0), (75.3, 34.0)], pcbnew.B_Cu, 0.5)
+via(v12, 75.3, 34.0)
+lay(v12, [(75.3, 34.0), (75.3, 39.3)], pcbnew.F_Cu, 0.5)
+# and from the reverse-polarity diode to the bulk capacitor and the regulator
+lay(v12, [(86.6, 45.7), (75.3, 45.7), (75.3, 39.3)], pcbnew.F_Cu, 0.5)
+via(v12, 74.0, 45.7)
+lay(v12, [(75.3, 45.7), (74.0, 45.7)], pcbnew.F_Cu, 0.5)
+lay(v12, [(74.0, 45.7), (72.7, 47.0), (61.3, 47.0), (60.0, 45.7), (60.0, 45.0)], pcbnew.B_Cu, 0.5)
 pcbnew.ExportSpecctraDSN(b, "/tmp/box.dsn")
-subprocess.run(["xvfb-run", "-a", "java", "-jar", FR, "-de", "/tmp/box.dsn", "-do", "/tmp/box.ses", "-mp", "100", "-inc", "Ground"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/tmp")
+subprocess.run(["xvfb-run", "-a", "java", "-jar", FR, "-de", "/tmp/box.dsn", "-do", "/tmp/box.ses", "-mp", "100"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, cwd="/tmp")
 pcbnew.ImportSpecctraSES(b, "/tmp/box.ses")
 
 

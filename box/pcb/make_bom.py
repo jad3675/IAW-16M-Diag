@@ -1,25 +1,15 @@
-"""Writes bom.csv from design.py, one line per distinct part."""
+"""Writes bom.csv from design.py: one line per distinct part, with its LCSC number."""
 import csv, sys
-from collections import OrderedDict
-from design import PARTS
+from design import PARTS, LCSC
 
 HERE = sys.path[0]
-PART_NO = {  # manufacturer part numbers where the value alone isn't enough
-    "ESP32-WROOM-32E": "Espressif ESP32-WROOM-32E-N4",
-    "TSR 1-2433": "Traco TSR 1-2433",
-    "L9637D": "ST E-L9637D013TR",
-    "1.5KE24A": "Littelfuse 1.5KE24A (unidirectional, not CA)",
-    "1N5819": "Vishay 1N5819",
-    "ADS1115 board": "ADS1115 breakout, Adafruit 1085 pin order (check yours)",
-    "MAX3232 board": "SparkFun BOB-11189",
-}
-groups = OrderedDict()
+groups = {}
 for ref, (lib, val, fp, pins, note) in PARTS.items():
-    key = (val, fp.split(":")[1])
-    groups.setdefault(key, []).append(ref)
+    groups.setdefault((val, fp), []).append(ref)
 with open(f"{HERE}/bom.csv", "w", newline="") as f:
     w = csv.writer(f)
-    w.writerow(["Qty", "Refs", "Value", "Footprint", "Part"])
+    w.writerow(["Qty", "Refs", "Value", "Footprint", "LCSC", "Part"])
     for (val, fp), refs in groups.items():
-        w.writerow([len(refs), " ".join(refs), val, fp, PART_NO.get(val, "")])
+        lcsc, part = LCSC.get((val, fp), ("", "bare copper, no part"))
+        w.writerow([len(refs), " ".join(refs), val, fp.split(":")[1], lcsc, part])
 print(len(groups), "lines")
