@@ -5,8 +5,9 @@ slots of a Hammond 1455C1202 aluminium case (120 x 54 x 23 mm, plastic end panel
 Rev B is drawn to be **assembled complete by JLCPCB**: every part on it comes from
 their library, and every wire lands on a screw terminal.
 
-**Not built or tested.** Rev A (breakout boards on headers, solder pads for the wires,
-meant for hand assembly) is in git history at commit `616f3d3`.
+**Ordered 2026-12-14, not yet received.** 5 boards, 2 of them assembled, $176 shipped with duty
+prepaid. Not built or tested until they arrive. Rev A (breakout boards on headers, solder pads for
+the wires, meant for hand assembly) is in git history at commit `616f3d3`.
 
 ![top](fab/render-top.png)
 
@@ -62,6 +63,20 @@ LED's anode (cathode to pin 4). The LED already has its 1 k resistor on the boar
 Through-hole parts (terminals, headers, the regulator) are assembled too, which JLC
 charges extra for.
 
+What the first order taught:
+
+- **JLC's stock is not LCSC's.** The first SMCJ24A (C19077604) showed plenty at LCSC and none
+  at JLC; it was swapped for C10771 in the parts dialog, and `design.py` now names that one. Any
+  unidirectional SMCJ24A in SMC does.
+- **The preview is where angles get fixed.** The desktop app (JLCONE) shows the placement but has
+  no way to rotate a part, so the fix has to go into `jlc-cpl.csv` and be uploaded again. The
+  angles now in `make_jlc.py` were checked in that preview: module, SOIC and VSSOP chips, pin
+  headers. The diode bands could not be made out at preview size.
+- **Choose Review Before Payment.** The review came back in about ten minutes; the placement view
+  is under the order's Product Details, Part Placement tab.
+- **Customs.** Duty and a disbursement fee are collected at checkout, about $41 on this order, so
+  nothing is due on delivery.
+
 ## Parts
 
 `bom.csv` lists every part with its LCSC number. The chips:
@@ -97,8 +112,9 @@ ERC clean. DRC: no errors, no unconnected items. The warnings are silkscreen ove
 0.3 mm. The terminal blocks' library courtyard is wider than the real 7.0 mm body;
 `box.kicad_dru` lets them sit side by side at 7.1 mm.
 
-**Height has not been checked against the case.** The tallest parts are C1 (10.5 mm),
-the regulator (10.2 mm) and the terminals.
+**Height:** the tallest parts are C1 (10.5 mm), the regulator (10.2 mm) and the terminals. The
+case is now planned as a printed one sized to the board, see
+[../docs/enclosure.md](../docs/enclosure.md).
 
 ## Files
 

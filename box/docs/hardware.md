@@ -7,6 +7,12 @@ runs the same with the rest missing.
 **Not built.** Part choices and pin numbers below were checked against data sheets on 2026-12-11.
 Nothing has been powered.
 
+This page describes the **breadboard** build: a DevKitC, breakout boards and a 5 V regulator. The
+**printed circuit board** (rev B, ordered from JLCPCB on 2026-12-14) is the same circuit with the
+ADC and RS-232 chips on the board, a bare ESP32 module, a 3.3 V regulator and screw terminals. Its
+wiring, jumpers and test pads are in [../pcb/README.md](../pcb/README.md), and its first power-up
+is [below](#rev-b-board-first-power-up).
+
 ![Wiring diagram](wiring.svg)
 
 ## Parts
@@ -132,29 +138,40 @@ battery voltage against position 2: that is K, and the ECU pulls it up itself.
 
 ### The L wire
 
-The box drives L as well as K. What is known:
+The box drives L as well as K, and everything found says it has to.
 
 - A published pin-out for the 1.6M lists ECU pin 10 as "Serial Line L", a one-way line from the
-  tester to the ECU. The author of the open-source 1.6M tools read Marelli's document the same
-  way: the tester sends on L and the ECU answers on K.
-- The bike's connector has a wire in position 1 (blue).
-- The owner's KKL cable holds L at 12 V when powered, measured on 2026-12-12 at the adapter's free
-  3-pin plug with USB connected. So it has at least a pull-up on L and probably a driver, and the
-  sessions that work today may be using it.
-
-What is not known: whether the blue wire reaches ECU pin 10 (not traced), and whether the 1.6M
-would also accept the tester's bytes on K alone. Nobody found has tried it.
+  tester to the ECU, and pin 15 as "Serial Line K", both ways. The author of the open-source 1.6M
+  tools read Marelli's document the same way: the tester sends on L and the ECU answers on K.
+- People who connect to these ECUs every day say both lines are needed. On the JPDiag forum, about
+  the 16M: L and K are both mandatory to set up a connection. On duc-forum.de: the older ECUs up to
+  the 16M need K and L, so both must be connected, and the Fiat lead's pin 1 must reach OBD pin 15
+  (L), which "matters for the P7, P8 and 16M".
+- An ordinary KKL cable drives L from the same transmit pin as K; the cheapest ones tie the two
+  lines together outright. That is why the owner's cable holds L at 12 V when powered (measured on
+  2026-12-12 at the adapter's free 3-pin plug with USB connected) and why it works.
+- The 748's plug is documented with three wires, K, ground and L, and this bike's has a wire in
+  position 1 (blue).
 
 So U5 copies the cable: the same transmit pin of the ESP32 feeds both drivers, K and L carry the
-same bytes outward, and the box listens on K only. No firmware change is needed. To find out
-whether L matters, lift the wire from position 1 once the box works and see whether it still
-reaches `polling`.
+same bytes outward, and the box listens on K only, hearing its own bytes as an echo before the
+ECU's reply. No firmware change is needed. On the rev B board, keep JP4 (L) bridged.
+
+Still not checked on this bike: that the blue wire reaches ECU pin 10. The first-run test below
+of lifting L should fail to connect; if it connects anyway, the ECU also listens on K.
 
 Sources: [1.6M pin-out](https://www.ducati.ms/threads/designing-the-ultimate-1-6m-chip.279737/),
 [the L and K directions](https://www.ducati.ms/threads/weber-marelli-1-6m-ecu-tools-open-source.150969/page-8),
+[JPDiag forum: K and L mandatory on the 16M](https://jpdiag.xooit.eu/t3953-Got-a-little-bit-stuck.htm),
+[duc-forum.de: K and L both connected](http://www.duc-forum.de/thread.php?postid=1009430),
+[duc-forum.de: Fiat pin 1 to OBD 15 for the 16M](http://www.duc-forum.de/print.php?page=1&threadid=70177),
+[KKL cables tie K and L together](https://pcmhacking.net/forums/viewtopic.php?f=38&t=3090),
+[the 748's 3-wire plug](https://www.ducatiforum.co.uk/threads/748-test-socket.8447/),
 [FiCOM's 3-pin pin-out](https://obdtester.com/faq/ficom-fiat-alfa-lancia/what-is-fiat-3pin-diagnostic-connector-pinout),
 which agrees with the table above; [a widely copied one](https://www.scribd.com/doc/36925629/Fiat-Lancia-Alfa-Romeo-3-Pin-To)
-has K and L the other way round.
+has K and L the other way round. The Marelli document itself ("3.00600 IAW 16F Technical
+Information", page 22) ships with TheDarkWraith's WM16EV software; it has not been read here
+first-hand.
 
 ## The wideband inputs
 
@@ -206,6 +223,27 @@ Nothing on this half of the board connects to the ECU.
 4. On the bike, with the USB log running, key on.
 5. Wideband and AiM afterwards, one at a time. The log says `Wideband ADC found` when U3 answers.
 
+## Rev B board: first power-up
+
+The board arrives assembled with no firmware. Nothing on the bike until steps 1 to 3 pass.
+
+1. **Power alone.** 12 V into J1 (+12V and GND) from a bench supply, a 1 A wall adapter or a
+   battery through the fuse; anything from 6 to 36 V suits the regulator. Nothing else connected.
+   TP6 should read the supply less a few tenths (after D1), TP5 3.3 V. If a board was built with a
+   short, this is where it shows, with no computer attached.
+2. **Flash.** With the 12 V still on, connect a **3.3 V** USB-serial adapter to J5: its ground to
+   pin 1 (GND), its TX to pin 3 (RXD0), its RX to pin 2 (TXD0). **Leave its 3.3 V pin
+   unconnected** while the board has 12 V: two supplies on one rail is how adapters die. (Powering
+   from the adapter's 3.3 V alone, with no 12 V, can work, but many adapters give about 50 mA there
+   and the ESP32 browns out when the radio starts.) Hold BOOT (SW2), tap RESET (SW1), let go of
+   BOOT, then `pio run -t upload`. Later updates go over wifi.
+3. **Bench check.** `pio device monitor` on the same adapter. The log should say `NOT SET UP`, then
+   alternate between handshake and listening for the ECU. With nothing on K or L, TP1 and TP2 sit
+   near TP6 (the 510 Ω pull-ups). `LINE FAULT` here means the box cannot hear its own bytes.
+4. **The bike.** Bike plug position 1 (L, blue) to J2's L, position 2 (ground) to J2's GND, position
+   3 (K, white) to J8's K. Switched 12 V, fused at the tap, to J1. Key on with the log running.
+5. Wideband and AiM afterwards, one at a time.
+
 ## What the first run on the bike should answer
 
 | Question | Where to look |
@@ -213,7 +251,7 @@ Nothing on this half of the board connects to the ECU.
 | Does the box boot in time to catch the announcement? | The log line `announcement 55 B0 80 80 80 85`. If it is absent the box still connects; it only means the box woke late. |
 | Does it keep step with the ECU? | The `timing:` line every thousand requests. Mean should be 4096 µs, one tick. About 8200 means every request is missing a tick. |
 | Does it connect at all? | It reaches `polling`. |
-| Is K alone enough? | Lift the L wire from position 1 and see whether it still reaches `polling`. |
+| Is L really needed? | Lift the L wire from position 1 (or cut JP4 on the board) and see whether it still reaches `polling`. Expected: it does not. |
 | Does it survive cranking? | `ECU found n time(s)` going up means the ECU dropped and was found again; the uptime in brackets going back to zero means the box itself reset. |
 | Does Bluetooth hold from where the box sits, engine running? | `frames dropped` in the timing line, and the app's log, which reports frames lost on the way. |
 | Is the wideband reading right? | The app's Live tab shows volts beside lambda. Put a meter on the controller's output. |

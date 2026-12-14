@@ -38,7 +38,9 @@ Known unknowns:
 
 - Other makes that used the 1.6M (Moto Guzzi and others). The handshake should be the same, but
   what each value means and how it is scaled may not be. Untested; reports and logs are welcome.
-- Whether every KKL cable works without the L-line connected.
+- Whether a cable that leaves the L-line unconnected works at all. Probably not: the 1.6M listens
+  on L and answers on K, and the diagnostic-tool forums say both lines are required. See
+  [box/docs/hardware.md](box/docs/hardware.md#the-l-wire).
 - Whether aftermarket chips that altered the firmware still answer diagnostics. One that changed
   only the tables does.
 - Whether the ECU remembers that the mixture screw is in use across a key-off. Its code keeps the

@@ -6,8 +6,9 @@ phone is no longer in the timing path and nothing hangs off its USB port. It can
 two wideband controllers beside the ECU's values, serve a web page to a phone with no app, and
 feed an AiM logger.
 
-**Status: designed, written and tested on a desk. Not built.** Nothing here has been on real
-hardware. The protocol engine and both ends of the Bluetooth link pass their tests against the
+**Status: designed, written and tested on a desk. Boards ordered, not yet built or powered.** Two
+rev B boards, fully assembled, were ordered from JLCPCB on 2026-12-14. Nothing here has been on
+real hardware yet. The protocol engine and both ends of the Bluetooth link pass their tests against the
 simulated ECU, and the ESP32 build compiles. The wiring has been checked against data sheets and
 nothing else. The parts of the firmware that touch hardware (UART, ADC, radio) and the app's
 Bluetooth code have never run.
@@ -23,8 +24,10 @@ Bluetooth code have never run.
 | AiM output, `PROT_UART` | Packets tested against AiM's document; never on a logger |
 | Wifi page and first-run setup | Page logic and the setup rules tested, and a log saved from the page opens in the viewer; never served from a board |
 | App: Box button, session through the box, lambda on the Live tab, in logs and by map cell | Tested through the real firmware built for the desktop; the Bluetooth layer itself has never run |
-| Printed circuit board for the Hammond 1455C1202 case | Rev B drawn for complete JLCPCB assembly, routed, DRC clean; not ordered. [pcb/](pcb/README.md) |
-| A box on a bench, then on the bike | Not started |
+| Printed circuit board | Rev B, assembled complete by JLCPCB. Ordered 2026-12-14: 5 boards, 2 assembled. [pcb/](pcb/README.md) |
+| K and L lines | Researched: the 1.6M listens on L and answers on K, and diagnostic tools need both connected. The board drives both. [docs/hardware.md](docs/hardware.md#the-l-wire) |
+| Case | Planned, not drawn: printed ABS or ASA, see [docs/enclosure.md](docs/enclosure.md) |
+| A box on a bench, then on the bike | Waiting for boards. First power-up steps in [docs/hardware.md](docs/hardware.md#rev-b-board-first-power-up) |
 
 ## What the firmware does
 
@@ -138,7 +141,7 @@ the project selects.
 | `firmware/src/main.cpp` | ESP32 glue: UART2 to the line driver, the ADC, Bluetooth, wifi, the AiM UART, LED and button. |
 | `firmware/web/index.html` | The wifi page, embedded in the firmware as it stands. |
 | `firmware/host/host_main.cpp` | The engine built for a desk, for the tests above. |
-| `docs/` | Hardware, link, wiring diagram. `tools/make_box_wiring.py` redraws the diagram. |
+| `docs/` | Hardware, link, wiring diagram, enclosure. `tools/make_box_wiring.py` redraws the diagram. |
 | `pcb/` | KiCad 9 schematic and board, Gerbers, JLCPCB order files, parts list, and the scripts that build them. |
 
 ## Not yet known
@@ -148,7 +151,7 @@ Only hardware can answer these. The first five are in the table at the end of
 
 - Whether the box boots in time to hear the announcement, keeps step with the ECU's tick on a real
   UART, connects at all, and survives cranking. Whether K alone would do is a separate question:
-  the box drives L as well.
+  the box drives L as well, and every source found says L is required.
 - Whether Bluetooth holds from where the box sits with the engine running, and whether wifi and
   Bluetooth share the one radio well enough to run both at once.
 - Whether an iPhone stays joined to a network with no internet behind it without being told to.
