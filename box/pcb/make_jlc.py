@@ -7,10 +7,11 @@ from design import PARTS, LCSC
 HERE = sys.path[0]
 FAB = f"{HERE}/fab"
 PCB = f"{HERE}/box.kicad_pcb"
-# JLC's part models don't share KiCad's zero angle. Checked in JLC's placement preview:
-# the module and the SOIC-8 line drivers. The other SOP packages follow the SOIC rule;
-# anything else: check the preview.
-ROT_FIX = {"ESP32-WROOM-32E": 180, "SOIC-8_3.9x4.9mm_P1.27mm": 270, "SOIC-16_3.9x9.9mm_P1.27mm": 270,
+# JLC's part models don't share KiCad's zero angle. Checked in JLC's placement preview
+# (desktop app, rev B): the module, the SOIC and VSSOP chips and the pin headers.
+# Anything else: check the preview. JLC's rotation is counterclockwise seen from the top.
+ROT_FIX = {"ESP32-WROOM-32E": 270,
+           "PinHeader_1x06_P2.54mm_Vertical": 270, "PinHeader_1x04_P2.54mm_Vertical": 270, "SOIC-8_3.9x4.9mm_P1.27mm": 270, "SOIC-16_3.9x9.9mm_P1.27mm": 270,
            "VSSOP-10_3x3mm_P0.5mm": 270}
 
 
