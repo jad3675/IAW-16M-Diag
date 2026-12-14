@@ -52,6 +52,7 @@ private val TraceDim = Color(0xFF9AA3AB)
 private val TraceLine = Color(0xFFE8ECEF)
 private val TraceGrid = Color(0xFF2A2F34)
 private val TraceRpm = Color(0xFFF2B233)
+private val TraceVert = Color(0xFF6CC4E8)
 
 /** A counter that goes up a few times a second, for anything that should redraw as readings arrive. */
 @Composable
@@ -67,11 +68,11 @@ internal fun rememberTraceTick(running: Boolean): Int {
 }
 
 /**
- * Draws [e] inside [area]: a band from the lowest to the highest reading in each column, so a
- * dip too brief to be a column of its own still shows, with a line through the middle. A column
- * with no readings breaks the line.
+ * Draws [e] inside [area]: a line through the average of each column and, unless [band] is null,
+ * a band from the lowest to the highest reading, so a dip too brief to move the average still
+ * shows. A column with no readings breaks the line.
  */
-internal fun DrawScope.drawEnvelope(e: Envelope, area: Rect, line: Color, band: Color, strokePx: Float) {
+internal fun DrawScope.drawEnvelope(e: Envelope, area: Rect, line: Color, band: Color?, strokePx: Float) {
     if (e.columns < 2) return
     val dx = area.width / (e.columns - 1)
     fun y(v: Float) = area.bottom - e.fraction(v).coerceIn(0f, 1f) * area.height
@@ -92,8 +93,8 @@ internal fun DrawScope.drawEnvelope(e: Envelope, area: Rect, line: Color, band: 
         val x = area.left + i * dx
         val yLo = y(lo)
         val yHi = y(hi)
-        if (yLo - yHi > strokePx) drawLine(band, Offset(x, yHi), Offset(x, yLo), strokeWidth = maxOf(dx, strokePx), cap = StrokeCap.Butt)
-        val ym = (yLo + yHi) / 2
+        if (band != null && yLo - yHi > strokePx) drawLine(band, Offset(x, yHi), Offset(x, yLo), strokeWidth = maxOf(dx, strokePx), cap = StrokeCap.Butt)
+        val ym = y(e.means[i])
         if (open) mid.lineTo(x, ym) else mid.moveTo(x, ym)
         open = true
         run++
@@ -119,11 +120,12 @@ internal fun TileTrace(trace: Trace, history: History, tick: Int, modifier: Modi
 }
 
 private fun ago(seconds: Double): String = when {
-    seconds < 1 -> "now"
-    seconds < 60 -> "${seconds.toInt()} s ago"
-    seconds % 60.0 == 0.0 -> "${(seconds / 60).toInt()} min ago"
-    else -> "%.1f min ago".format(seconds / 60)
+    seconds < 0.5 -> "now"
+    seconds < 60 -> "-${Math.round(seconds)} s"
+    else -> Math.round(seconds).let { "-%d:%02d".format(it / 60, it % 60) }
 }
+
+private fun span(seconds: Double): String = if (seconds % 60.0 == 0.0) "${(seconds / 60).toInt()} minute${if (seconds == 60.0) "" else "s"}" else "${seconds.toInt()} seconds"
 
 /**
  * One reading large, over the last minute or five, with engine speed faint behind it because
@@ -134,6 +136,7 @@ fun TraceScreen(trace: Trace, live: History, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     var frozen by remember { mutableStateOf<History?>(null) }
     var seconds by rememberSaveable { mutableStateOf(History.TILE_SECONDS) }
+    var spread by rememberSaveable { mutableStateOf(true) }
     val history = frozen ?: live
     val tick = rememberTraceTick(running = frozen == null)
     val measurer = rememberTextMeasurer()
@@ -141,7 +144,9 @@ fun TraceScreen(trace: Trace, live: History, onClose: () -> Unit) {
 
     // The numbers above the graph come from the same stretch the graph shows.
     val summary = remember(tick, frozen, seconds, trace) { history.envelope(trace, seconds, 300, fit = true) }
-    val newest = remember(tick, frozen, trace) { history.envelope(trace, 2.0, 1).extremes }
+    // The big number: the average of the last second, which does not flicker with every revolution.
+    val newest = remember(tick, frozen, trace) { history.envelope(trace, 1.0, 1).average }
+    val vertical = trace == Trace.INJECTOR && history.has(Trace.INJECTOR_VERT)
     val extremes = summary.extremes
 
     Column(Modifier.fillMaxSize().background(TraceBg).systemBarsPadding().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -149,7 +154,7 @@ fun TraceScreen(trace: Trace, live: History, onClose: () -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(trace.label.uppercase(), color = TraceDim, fontSize = 12.sp, letterSpacing = 1.sp)
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(newest?.let { trace.format((it.first + it.second) / 2) } ?: "-", fontSize = 44.sp,
+                    Text(newest?.let { trace.format(it) } ?: "-", fontSize = 44.sp,
                         fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, color = TraceLine)
                     Spacer(Modifier.width(6.dp))
                     Text(trace.unit, color = TraceDim, fontSize = 16.sp, modifier = Modifier.padding(bottom = 8.dp))
@@ -159,19 +164,21 @@ fun TraceScreen(trace: Trace, live: History, onClose: () -> Unit) {
         }
         Text(
             if (extremes == null) "Nothing recorded in this stretch yet"
-            else "Lowest ${trace.format(extremes.first)}, highest ${trace.format(extremes.second)} ${trace.unit} in this stretch" +
+            else "Lowest ${trace.format(extremes.first)}, average ${trace.format(summary.average ?: 0.0)}, " +
+                "highest ${trace.format(extremes.second)} ${trace.unit} in this stretch" +
                 if (frozen != null) ". Frozen." else "",
             color = if (frozen != null) TraceRpm else TraceDim, fontSize = 13.sp,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             FilterChip(selected = seconds == History.TILE_SECONDS, onClick = { seconds = History.TILE_SECONDS }, label = { Text("1 minute") })
             FilterChip(selected = seconds == History.FULL_SECONDS, onClick = { seconds = History.FULL_SECONDS }, label = { Text("5 minutes") })
+            FilterChip(selected = spread, onClick = { spread = !spread }, label = { Text("Spread") })
             Spacer(Modifier.weight(1f))
             OutlinedButton(onClick = { frozen = if (frozen == null) live.freeze() else null }) { Text(if (frozen == null) "Freeze" else "Resume") }
         }
         Canvas(
             Modifier.fillMaxWidth().weight(1f).semantics {
-                contentDescription = "${trace.label} over the last ${ago(seconds).removeSuffix(" ago")}"
+                contentDescription = "${trace.label} over the last ${span(seconds)}"
             },
         ) {
             @Suppress("UNUSED_EXPRESSION") tick
@@ -190,25 +197,41 @@ fun TraceScreen(trace: Trace, live: History, onClose: () -> Unit) {
                 val text = measurer.measure("%.${e.axisDecimals}f".format(e.lo + (e.hi - e.lo) * f), label)
                 drawText(text, topLeft = Offset(area.left - text.size.width - 6.dp.toPx(), y - text.size.height / 2f))
             }
-            // Time scale: oldest on the left, now on the right.
+            // Time scale: oldest on the left, now on the right. A label that would run into the one
+            // before it is left out rather than printed over it.
+            val gap = 8.dp.toPx()
+            var clear = Float.NEGATIVE_INFINITY
             for (k in 0..4) {
                 val f = k / 4f
                 val x = area.left + f * area.width
                 drawLine(TraceGrid, Offset(x, area.top), Offset(x, area.bottom), strokeWidth = 1f)
                 val text = measurer.measure(ago(seconds * (1 - f)), label)
                 val tx = (x - text.size.width / 2f).coerceIn(area.left, area.right - text.size.width)
+                if (tx < clear && k < 4) continue
                 drawText(text, topLeft = Offset(tx, area.bottom + 5.dp.toPx()))
+                clear = tx + text.size.width + gap
             }
             if (trace != Trace.RPM) {
                 val rpm = history.envelope(Trace.RPM, seconds, columns)
                 drawEnvelope(rpm, area, line = TraceRpm.copy(alpha = 0.22f), band = TraceRpm.copy(alpha = 0.06f), strokePx = 1.dp.toPx())
             }
-            drawEnvelope(e, area, line = TraceLine, band = TraceLine.copy(alpha = 0.28f), strokePx = 2.dp.toPx())
+            if (vertical) {
+                // Drawn on the horizontal cylinder's scale, so the two can be compared directly.
+                val v = history.envelope(Trace.INJECTOR_VERT, seconds, columns, fit = true)
+                val same = Envelope(v.lows, v.highs, v.means, e.lo, e.hi, seconds)
+                drawEnvelope(same, area, line = TraceVert, band = null, strokePx = 1.5.dp.toPx())
+            }
+            drawEnvelope(e, area, line = TraceLine, band = if (spread) TraceLine.copy(alpha = 0.28f) else null, strokePx = 2.dp.toPx())
         }
         Text(
-            if (trace == Trace.RPM) "Every reading the ECU gave, unsmoothed. Kept for five minutes whether or not a ride is being recorded."
-            else "Amber, faint: engine speed on its own scale of 0 to 11,000 rpm. Every reading is drawn unsmoothed, " +
-                "and a dip too brief to see as a line still shows as a band.",
+            listOfNotNull(
+                "The line is the average of the readings in each sliver of time; the band, with Spread on, " +
+                    "runs from the lowest to the highest, so a dip too brief to move the line still shows.",
+                if (trace == Trace.RPM) "A twin with 90 degree firing speeds up and slows down every revolution, so engine speed always has a band."
+                else "Amber, faint: engine speed on its own scale of 0 to 11,000 rpm.",
+                if (vertical) "Blue: the vertical cylinder, on the same scale."
+                else if (trace == Trace.INJECTOR) "Horizontal cylinder only: a stock chip has no request for the vertical one." else null,
+            ).joinToString(" "),
             color = TraceDim, fontSize = 12.sp,
         )
     }

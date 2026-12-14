@@ -50,6 +50,9 @@ class SimEcu(
     /** A chip with version 3 of the extension, which streams (see [Stream]). Implies [coilPatch]. */
     @Volatile var streamPatch = false
         set(v) { field = v; if (v) coilPatch = true }
+    /** A chip with version 4 of the extension, which adds the vertical injector to the requests. Implies [streamPatch]. */
+    @Volatile var vertPatch = false
+        set(v) { field = v; if (v) streamPatch = true }
     /** The fastest the cable can carry: a cable that cannot hold the stream's speed garbles it. */
     @Volatile var cableMaxBaud = 1_000_000
     @Volatile var streaming = false
@@ -169,11 +172,11 @@ class SimEcu(
                 Var.SCREW_IN_USE -> if (screwInUse || kotlin.math.abs(screw - screwAtKeyOn) > MixtureScrew.ARM_COUNTS) { screwInUse = true; 0xFF } else 0
                 Var.PATCH_MARK_1 -> 0x16
                 Var.PATCH_MARK_2 -> 0x4D
-                Var.PATCH_VERSION -> if (streamPatch) 0x03 else if (coilPatch) 0x02 else 0x01
+                Var.PATCH_VERSION -> if (vertPatch) 0x04 else if (streamPatch) 0x03 else if (coilPatch) 0x02 else 0x01
                 Var.SCREW_GAIN -> 0x80
                 else -> 0x00
             }
-            Var.PATCH_FEATURES -> (if (screwPatch) 0x01 else 0) or 0x02 or (if (streamPatch) 0x04 else 0)
+            Var.PATCH_FEATURES -> (if (screwPatch) 0x01 else 0) or 0x02 or (if (streamPatch) 0x04 else 0) or (if (vertPatch) 0x08 else 0)
             Var.PATCH_TOP -> Var.LAST_VALID
             Var.COIL1_DWELL -> coilDwellTicks[0] shr 8
             Var.COIL1_DWELL + 1 -> coilDwellTicks[0] and 0xFF
@@ -187,6 +190,8 @@ class SimEcu(
             Var.COIL2_MULT -> coilMultiplier[1]
             Var.DWELL_BASE -> dwellBase
             Var.COIL_STATUS -> 0x01
+            Var.INJ_VERT_MSB -> if (vertPatch) (variable(Var.INJ_MSB) shl 8 or variable(Var.INJ_LSB)) * 103 / 100 shr 8 else 0xFF
+            Var.INJ_VERT_LSB -> if (vertPatch) (variable(Var.INJ_MSB) shl 8 or variable(Var.INJ_LSB)) * 103 / 100 and 0xFF else 0xFF
             else -> 0
         } and 0xFF
     }

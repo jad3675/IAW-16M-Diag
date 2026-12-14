@@ -364,6 +364,9 @@ class Ecu16M(
 
     /** The coils as they stand now, or null when the chip cannot report them. */
     fun readCoils(): CoilReadout? = extension.readCoils()
+    /** True if the chip reports the vertical injector (the stock table only has the horizontal one). */
+    val vertInjectorReadout: Boolean get() = extension.vertInjector
+    fun readVertInjector(): Double? = extension.readVertInjector()
 
     /** The screw from a stream frame, with what was learned about it when the chip was detected. */
     fun screwFromStream(v: Map<String, Int>): MixtureScrew? = extension.screwFrom(v.getValue("screw"), v.getValue("screw_in_use"))

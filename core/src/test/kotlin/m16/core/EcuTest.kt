@@ -682,6 +682,26 @@ class EcuTest {
         s.close()
     }
 
+    @Test fun theVerticalInjectorIsPolledOnlyFromAChipThatReportsIt() {
+        // a stock chip: no request returns the vertical injector, so it stays blank
+        val stock = SimEcu(lineEcho = true); stock.engineRunning = true; stock.powerOn()
+        val a = CableSession(stock)
+        a.connect(5_000, {})
+        assertFalse(a.detectExtensions())
+        repeat(20) { assertNull(a.next().data.injectorVertMs) }
+        // version 4, with the stream turned off as on a cable that cannot carry it: polled
+        val sim = SimEcu(lineEcho = true); sim.vertPatch = true; sim.engineRunning = true; sim.powerOn()
+        val lines = mutableListOf<String>()
+        val b = CableSession(sim) { lines += it }
+        b.streamWanted = false
+        b.connect(5_000, {})
+        assertTrue(b.detectExtensions())
+        assertTrue(lines.any { it.startsWith("Chip extension version 4:") && it.contains("vertical injector") }, lines.joinToString())
+        val d = b.next().data
+        assertFalse(b.streaming)
+        assertEquals(d.injectorMs * 1.03, d.injectorVertMs!!, 0.05)
+    }
+
     @Test fun streamsFromAChipThatCanAndFallsBackWhenItCannot() {
         // a frame survives a round trip, and junk and partial frames around it are skipped
         val vals = Stream.FIELDS.associate { (name, n) -> name to if (n == 2) 0x1234 else 0x42 }

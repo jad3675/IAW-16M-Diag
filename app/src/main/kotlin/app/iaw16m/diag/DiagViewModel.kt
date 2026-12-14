@@ -958,7 +958,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.13.0"
+    const val VERSION = "0.14.0"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"

@@ -101,6 +101,11 @@ cylinder is not yet known.
   seconds, and a key-off always starts it at the stock speed. Faults and actuator tests stop the
   stream, use the normal requests, and the stream starts again afterwards. If the cable cannot
   hold 250,000 baud, the app says so in the log and polls instead.
+- **Version 4** puts the vertical cylinder's injector time on requests 3Fh and 40h as well, so a
+  chip that cannot stream over a given cable still reports it; the app reads it a few times a
+  second while polling. A stock chip has no request for it at all: the stock table points at the
+  horizontal injector only, so on a stock chip the vertical cylinder is blank in the app and in
+  the log.
 
 The patch scripts are not in this repository, and neither are chip images.
 

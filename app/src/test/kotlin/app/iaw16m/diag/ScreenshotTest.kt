@@ -72,7 +72,7 @@ class ScreenshotTest {
 
         val sim = SimEcu(lineEcho = true, testTimeScale = 0.3)
         // a chip with the diagnostic extension, so the Tests tab shows the screw and coil cards
-        sim.screwPatch = true; sim.coilPatch = true; sim.screw = 0x70
+        sim.screwPatch = true; sim.vertPatch = true; sim.screw = 0x70
         sim.powerOn()
         sim.engineRunning = true
         sim.riding = true
@@ -86,6 +86,11 @@ class ScreenshotTest {
         compose.onNodeWithText("BATTERY").performClick()
         compose.waitForIdle(); Thread.sleep(600); compose.waitForIdle()
         shot("trace")
+        compose.onNodeWithText("Close").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("INJECTOR").performClick()
+        compose.waitForIdle(); Thread.sleep(600); compose.waitForIdle()
+        shot("trace_injector")
         compose.onNodeWithText("Close").performClick()
         compose.waitForIdle()
         tab("Record"); shot("record")

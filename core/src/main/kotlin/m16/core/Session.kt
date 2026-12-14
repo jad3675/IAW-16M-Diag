@@ -4,6 +4,8 @@ import java.util.ArrayDeque
 
 /** How often a session reads a chip's coil readout: twelve requests, and dwell changes slowly. */
 internal const val COIL_EVERY_NANOS = 2_000_000_000L
+/** How often a polling session reads the vertical injector: two requests, a few times a second. */
+internal const val VERT_EVERY_NANOS = 200_000_000L
 
 /** One sample and when it was taken, on this machine's System.nanoTime clock. */
 class Sampled(val data: LiveData, val atNanos: Long)
@@ -57,6 +59,8 @@ class CableSession(private val transport: Transport, log: (String) -> Unit = {})
     override var coils: CoilReadout? = null
         private set
     private var coilsReadAt = 0L
+    private var vert: Double? = null
+    private var vertReadAt = 0L
 
     override val description: String get() = transport.description
     override val echo: Boolean? get() = ecu.echo
@@ -75,7 +79,7 @@ class CableSession(private val transport: Transport, log: (String) -> Unit = {})
     override val streaming: Boolean get() = ecu.streaming
 
     override fun detectExtensions(): Boolean {
-        screwReadAt = 0L; screw = null; coilsReadAt = 0L; coils = null
+        screwReadAt = 0L; screw = null; coilsReadAt = 0L; coils = null; vertReadAt = 0L; vert = null
         streamRefused = false
         return ecu.detectExtensions()
     }
@@ -107,7 +111,13 @@ class CableSession(private val transport: Transport, log: (String) -> Unit = {})
             coils = ecu.readCoils()
             coilsReadAt = System.nanoTime()
         }
+        // the stock table has no vertical injector; a chip that adds it is read a few times a second
+        if (ecu.vertInjectorReadout && at - vertReadAt >= VERT_EVERY_NANOS) {
+            vert = ecu.readVertInjector()
+            vertReadAt = System.nanoTime()
+        }
         var d = polled
+        if (ecu.vertInjectorReadout) d = d.copy(injectorVertMs = vert)
         if (ecu.screwReadout) d = d.copy(screw = screw?.position)
         if (ecu.coilReadout) d = d.copy(coils = coils)
         return Sampled(d, at)
@@ -166,6 +176,8 @@ class BoxSession(
     private var screwReadAt = 0L
     private var coilsNow: CoilReadout? = null
     private var coilsReadAt = 0L
+    private var vertNow: Double? = null
+    private var vertReadAt = 0L
 
     // The box's clock set against this machine's: the smallest (arrival - box time) seen lately.
     // Radio delay only ever makes a frame late, so the smallest is the nearest to the truth; the
@@ -392,7 +404,7 @@ class BoxSession(
     }
 
     override fun detectExtensions(): Boolean {
-        screwReadAt = 0L; screwNow = null; coilsReadAt = 0L; coilsNow = null
+        screwReadAt = 0L; screwNow = null; coilsReadAt = 0L; coilsNow = null; vertReadAt = 0L; vertNow = null
         return screwReader.detect()
     }
     override fun readScrew(): MixtureScrew? = screwReader.read()
@@ -412,8 +424,13 @@ class BoxSession(
             coilsReadAt = System.nanoTime()
             coilsNow = screwReader.readCoils()
         }
+        if (screwReader.vertInjector && System.nanoTime() - vertReadAt >= VERT_EVERY_NANOS) {
+            vertReadAt = System.nanoTime()
+            vertNow = screwReader.readVertInjector()
+        }
         val s = ready.pollFirst()
         var d = s.data
+        if (screwReader.vertInjector && d.injectorVertMs == null) d = d.copy(injectorVertMs = vertNow)
         if (screwReader.present) d = d.copy(screw = screwNow?.position)
         if (screwReader.coils) d = d.copy(coils = coilsNow)
         return if (d === s.data) s else Sampled(d, s.atNanos)

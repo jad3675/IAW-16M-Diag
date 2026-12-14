@@ -19,6 +19,7 @@ enum class Trace(
     WATER("Water", "°C", 0.0, 120.0, 20.0, 0, { it.waterTempC.toDouble() }),
     AIR("Air", "°C", -10.0, 60.0, 20.0, 0, { it.airTempC.toDouble() }),
     INJECTOR("Injector", "ms", 0.0, 12.0, 2.0, 2, { it.injectorMs }),
+    INJECTOR_VERT("Vertical injector", "ms", 0.0, 12.0, 2.0, 2, { it.injectorVertMs }),
     ADVANCE("Advance", "°", 0.0, 50.0, 10.0, 1, { it.advanceDeg }),
     BARO("Barometer", "mmHg", 600.0, 800.0, 30.0, 0, { it.baroMmHg.toDouble() }),
     LAMBDA_1("Lambda 1", "λ", 0.7, 1.3, 0.2, 2, { it.lambda1 }),
@@ -27,8 +28,13 @@ enum class Trace(
     fun format(v: Double): String = "%.${decimals}f".format(v)
 }
 
-/** A stretch of a [Trace] cut into columns for drawing: the lowest and highest reading in each, NaN where there was none. */
-class Envelope(val lows: FloatArray, val highs: FloatArray, val lo: Double, val hi: Double, val seconds: Double) {
+/**
+ * A stretch of a [Trace] cut into columns for drawing: the lowest, highest and average reading in
+ * each, NaN where there was none. The average is what a line should follow: the midpoint of the
+ * lowest and highest is pulled about by any single odd reading, and on a twin with uneven firing
+ * gaps engine speed swings every revolution, so every column has odd readings.
+ */
+class Envelope(val lows: FloatArray, val highs: FloatArray, val means: FloatArray, val lo: Double, val hi: Double, val seconds: Double) {
     val columns: Int get() = lows.size
     val empty: Boolean get() = lows.all { it.isNaN() }
     /** The lowest and highest readings in the whole stretch, or null when there are none. */
@@ -41,6 +47,9 @@ class Envelope(val lows: FloatArray, val highs: FloatArray, val lo: Double, val 
         }
         return if (a.isNaN()) null else a.toDouble() to b.toDouble()
     }
+    /** The average of every reading in the stretch, or null when there are none. */
+    var average: Double? = null
+        internal set
     /** Decimal places that show a quarter of the scale exactly, for labelling it. */
     val axisDecimals: Int get() {
         val step = (hi - lo) / 4
@@ -99,6 +108,8 @@ class History(private val capacity: Int = DEFAULT_CAPACITY) {
     @Synchronized fun envelope(trace: Trace, seconds: Double, columns: Int, fit: Boolean = false): Envelope {
         val lows = FloatArray(columns) { Float.NaN }
         val highs = FloatArray(columns) { Float.NaN }
+        val sums = DoubleArray(columns)
+        val counts = IntArray(columns)
         var dataLo = Double.NaN
         var dataHi = Double.NaN
         if (count > 0) {
@@ -115,6 +126,8 @@ class History(private val capacity: Int = DEFAULT_CAPACITY) {
                 val c = (columns - 1 - (age / spanNanos * columns).toInt()).coerceIn(0, columns - 1)
                 if (lows[c].isNaN() || x < lows[c]) lows[c] = x
                 if (highs[c].isNaN() || x > highs[c]) highs[c] = x
+                sums[c] += x
+                counts[c]++
                 if (dataLo.isNaN() || x < dataLo) dataLo = x.toDouble()
                 if (dataHi.isNaN() || x > dataHi) dataHi = x.toDouble()
             }
@@ -140,7 +153,9 @@ class History(private val capacity: Int = DEFAULT_CAPACITY) {
                 hi = max(hi, dataHi)
             }
         }
-        return Envelope(lows, highs, lo, hi, seconds)
+        val means = FloatArray(columns) { if (counts[it] == 0) Float.NaN else (sums[it] / counts[it]).toFloat() }
+        val n = counts.sum()
+        return Envelope(lows, highs, means, lo, hi, seconds).also { if (n > 0) it.average = sums.sum() / n }
     }
 
     companion object {

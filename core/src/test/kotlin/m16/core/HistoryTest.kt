@@ -45,6 +45,19 @@ class HistoryTest {
         assertEquals(12.6f, e.highs[dipped[0]], 0.01f)
     }
 
+    @Test fun theLineFollowsTheAverageNotTheMiddleOfTheOddReadings() {
+        val h = History()
+        // Idle on a 90 degree twin: mostly 1100 rpm, one revolution in ten read at 1400.
+        for (i in 0 until 4800) h.add(sample(rpm = if (i % 10 == 0) 1400 else 1100), i * s / 80)
+        val e = h.envelope(Trace.RPM, History.TILE_SECONDS, 60)
+        for (c in 0 until 60) {
+            assertEquals(1400f, e.highs[c]); assertEquals(1100f, e.lows[c])
+            assertEquals(1130f, e.means[c], 1f)                  // the midpoint would say 1250
+        }
+        assertEquals(1130.0, e.average!!, 0.5)
+        assertNull(History().envelope(Trace.RPM, 60.0, 10).average)
+    }
+
     @Test fun theWindowEndsAtTheNewestSampleAndOldReadingsFallOutOfIt() {
         val h = History()
         for (i in 0 until 200) h.add(sample(rpm = 1000 + i * 10), i * s)      // one a second for 200 s

@@ -57,6 +57,8 @@ object Var {
     const val COIL2_MULT = 0x3C
     const val DWELL_BASE = 0x3D       // dwell for this battery voltage: dwell = multiplier x base / 4
     const val COIL_STATUS = 0x3E      // bit 0: the multipliers are in use
+    const val INJ_VERT_MSB = 0x3F     // vertical injector time, 2 us steps; no stock request returns it
+    const val INJ_VERT_LSB = 0x40
     const val LAST_VALID = 0x4F
 }
 
@@ -457,6 +459,9 @@ class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private 
     /** True once [detect] has found a chip that can stream (version 3, feature bit 2). */
     var stream = false
         private set
+    /** True once [detect] has found a chip that reports the vertical injector (version 4, feature bit 3). */
+    var vertInjector = false
+        private set
     private var atKeyOn = 0
     private var gain = 0x80
     private var allowed = true
@@ -469,7 +474,7 @@ class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private 
      * have been changed.
      */
     fun detect(): Boolean {
-        present = false; coils = false; stream = false; version = 0; top = Var.LAST_STOCK
+        present = false; coils = false; stream = false; vertInjector = false; version = 0; top = Var.LAST_STOCK
         val mark = readMany(listOf(Var.PATCH_MARK_1, Var.PATCH_MARK_2))
         if (mark[Var.PATCH_MARK_1] != 0x16 || mark[Var.PATCH_MARK_2] != 0x4D) {
             log("Stock diagnostic table: no screw or coil readout in this chip")
@@ -490,8 +495,10 @@ class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private 
         present = features and 0x01 != 0
         coils = features and 0x02 != 0 && top >= Var.COIL_STATUS
         stream = version >= 3 && features and 0x04 != 0
+        vertInjector = version >= 4 && features and 0x08 != 0 && top >= Var.INJ_VERT_LSB
         log("Chip extension version $version: " + listOfNotNull(
             if (present) "mixture screw" else null, if (coils) "coil dwell" else null, if (stream) "stream" else null,
+            if (vertInjector) "vertical injector" else null,
         ).joinToString(", ").ifEmpty { "nothing this app knows" } + if (version >= 2) ", requests up to ${top.hex2()}h" else "")
         if (present) {
             val now = read()
@@ -505,7 +512,14 @@ class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private 
                 c.multiplier[0].hex2() + "h", c.multiplier[1].hex2() + "h", c.fixedDwellUs / 1000.0,
                 if (c.adaptive) "" else ", adjustment not in use"))
         }
-        return present || coils || stream
+        return present || coils || stream || vertInjector
+    }
+
+    /** The vertical cylinder's injector time in ms, or null when the chip cannot report it. Two requests. */
+    fun readVertInjector(): Double? {
+        if (!vertInjector) return null
+        val v = readMany(listOf(Var.INJ_VERT_MSB, Var.INJ_VERT_LSB))
+        return Scale.injectorMs(v.getValue(Var.INJ_VERT_MSB) shl 8 or v.getValue(Var.INJ_VERT_LSB))
     }
 
     /** The screw as it stands now, or null when the chip cannot report it. Two requests. */
