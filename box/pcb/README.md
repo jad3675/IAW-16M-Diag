@@ -73,7 +73,7 @@ charges extra for.
 | ADS1115IDGSR | C37593 | address 48h, ADDR grounded |
 | MAX3232ESE+T | C15846 | AiM RS-232, first driver only |
 | K7803-1000R3 | C5369647 | 6 to 36 V in, 3.3 V 1 A out, LM78xx/TSR 1 pinout |
-| SMCJ24A | C19077604 | 1.5 kW surge suppressor on the 12 V input |
+| SMCJ24A | C10771 | 1.5 kW surge suppressor on the 12 V input |
 | SS34 | C8678 | reverse polarity |
 
 Stock was checked on 2026-12-14. If JLC shows something short, it offers substitutes

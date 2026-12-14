@@ -31,7 +31,7 @@ LCSC = {
     ("ADS1115", "Package_SO:VSSOP-10_3x3mm_P0.5mm"): ("C37593", "TI ADS1115IDGSR"),
     ("MAX3232", "Package_SO:SOIC-16_3.9x9.9mm_P1.27mm"): ("C15846", "Maxim MAX3232ESE+T"),
     ("K7803-1000R3", "Converter_DCDC:Converter_DCDC_TRACO_TSR-1_THT"): ("C5369647", "YLPTEC K7803-1000R3, 6-36 V in"),
-    ("SMCJ24A", "Diode_SMD:D_SMC"): ("C19077604", "SMCJ24A, 1.5 kW unidirectional TVS"),
+    ("SMCJ24A", "Diode_SMD:D_SMC"): ("C10771", "SMCJ24A, 1.5 kW unidirectional TVS"),
     ("SS34", "Diode_SMD:D_SMA"): ("C8678", "SS34, 3 A 40 V Schottky"),
     ("220uF 35V", "Capacitor_SMD:CP_Elec_8x10.5"): ("C2983323", "GVT1V227M0810CNVC"),
     ("100nF", C0805): ("C28233", "Samsung CL21B104KCFNNNE, 100 V"),
