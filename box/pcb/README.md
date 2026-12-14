@@ -45,6 +45,12 @@ module's ground-pad vias are opened from 0.2 to 0.3 mm (OSH Park drills nothing 
 OSH Park, 2 layer: 110 x 50 mm is 8.53 sq in, so **$42.63 for three boards**, shipping included.
 OSH Park takes `box.kicad_pcb` as it is; the Gerber zip is there for anyone else.
 
+JLCPCB with assembly of the surface-mount parts (module, both L9637Ds, the 0805/1206 parts):
+upload `fab/16M-box-A-gerbers.zip`, turn on PCB Assembly (top side), then give it
+`fab/jlc-bom.csv` and `fab/jlc-cpl.csv`. Everything through-hole is left for hand soldering.
+Check the rotation preview before paying: KiCad and JLC sometimes disagree on a part's zero angle.
+`make_jlc.py` regenerates both files.
+
 ## How this differs from the breadboard
 
 - **Regulator is a TSR 1-2433 (3.3 V)**, not the 2450. The bare module runs on 3.3 V and nothing on the board needs 5 V.
