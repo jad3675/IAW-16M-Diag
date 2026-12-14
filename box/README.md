@@ -23,6 +23,7 @@ Bluetooth code have never run.
 | AiM output, `PROT_UART` | Packets tested against AiM's document; never on a logger |
 | Wifi page and first-run setup | Page logic and the setup rules tested, and a log saved from the page opens in the viewer; never served from a board |
 | App: Box button, session through the box, lambda on the Live tab, in logs and by map cell | Tested through the real firmware built for the desktop; the Bluetooth layer itself has never run |
+| Printed circuit board for the Hammond 1455C1202 case | Drawn, routed, DRC clean; not ordered. [pcb/](pcb/README.md) |
 | A box on a bench, then on the bike | Not started |
 
 ## What the firmware does
@@ -138,6 +139,7 @@ the project selects.
 | `firmware/web/index.html` | The wifi page, embedded in the firmware as it stands. |
 | `firmware/host/host_main.cpp` | The engine built for a desk, for the tests above. |
 | `docs/` | Hardware, link, wiring diagram. `tools/make_box_wiring.py` redraws the diagram. |
+| `pcb/` | KiCad 9 schematic and board, Gerbers, board parts list, and the scripts that build them. |
 
 ## Not yet known
 

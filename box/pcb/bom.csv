@@ -1,0 +1,27 @@
+Qty,Refs,Value,Footprint,Part
+1,J1,12V in,SolderWire-1sqmm_1x02_P5.4mm_D1.4mm_OD2.7mm,
+1,D2,1.5KE24A,D_DO-201AE_P15.24mm_Horizontal,"Littelfuse 1.5KE24A (unidirectional, not CA)"
+1,D1,1N5819,D_DO-41_SOD81_P10.16mm_Horizontal,Vishay 1N5819
+1,C1,220uF 35V,CP_Radial_D8.0mm_P3.50mm,
+7,C2 C3 C4 C7 C8 C5 C6,100nF,C_Disc_D5.0mm_W2.5mm_P2.50mm,
+1,U2,TSR 1-2433,Converter_DCDC_TRACO_TSR-1_THT,Traco TSR 1-2433
+2,C12 C9,10uF,C_1206_3216Metric,
+1,U6,ESP32-WROOM-32E,ESP32-WROOM-32E,Espressif ESP32-WROOM-32E-N4
+1,C10,100nF,C_0805_2012Metric,
+2,R12 R13,10k,R_0805_2012Metric,
+1,C11,1uF,C_0805_2012Metric,
+1,SW1,RESET,SW_PUSH_6mm,
+1,SW2,BOOT,SW_PUSH_6mm,
+1,J5,PROG,PinHeader_1x06_P2.54mm_Vertical,
+1,R2,1k,R_0805_2012Metric,
+1,D3,LED,LED_D3.0mm,
+2,U1 U5,L9637D,SOIC-8_3.9x4.9mm_P1.27mm,ST E-L9637D013TR
+2,R1 R3,510 1W,R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal,
+1,J2,To bike,SolderWire-0.5sqmm_1x03_P4.8mm_D0.9mm_OD2.3mm,
+1,U3,ADS1115 board,PinHeader_1x10_P2.54mm_Vertical,"ADS1115 breakout, Adafruit 1085 pin order (check yours)"
+1,J3,Wideband,SolderWire-0.5sqmm_1x04_P4.8mm_D0.9mm_OD2.3mm,
+8,R4 R5 R6 R7 R8 R9 R10 R11,10k 0.1%,R_Axial_DIN0207_L6.3mm_D2.5mm_P2.54mm_Vertical,
+1,JP1,WB1 return to GND,PinHeader_1x02_P2.54mm_Vertical,
+1,JP2,WB2 return to GND,PinHeader_1x02_P2.54mm_Vertical,
+1,U4,MAX3232 board,PinHeader_1x10_P2.54mm_Vertical,SparkFun BOB-11189
+1,J4,AiM,SolderWire-0.5sqmm_1x02_P4.8mm_D0.9mm_OD2.3mm,

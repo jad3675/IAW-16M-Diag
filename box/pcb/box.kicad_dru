@@ -1,0 +1,4 @@
+(version 1)
+# Hand-soldered board: one thermal spoke into the ground pour is enough.
+(rule "spokes"
+  (constraint min_resolved_spokes 1))
