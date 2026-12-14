@@ -24,6 +24,8 @@
     // ghost: what a chip's own code makes of the same ride, once it has been run through (see replayRide)
     { key: 'inj_ms', label: 'Injector time', unit: 'ms', digits: 2, min: 0, ghost: 'inj_pred' },
     { key: 'advance_deg', label: 'Spark advance', unit: '°', digits: 1, min: 0, ghost: 'adv_pred' },
+    // only in logs from a chip that streams: no stock request returns the vertical cylinder's time
+    { key: 'inj_vert_ms', label: 'Injector time, vertical', unit: 'ms', digits: 2, min: 0 },
     // only in logs made through a daughter box with a wideband controller on it
     { key: 'lambda_1', label: 'Lambda 1', unit: 'λ', digits: 2 },
     { key: 'lambda_2', label: 'Lambda 2', unit: 'λ', digits: 2 },

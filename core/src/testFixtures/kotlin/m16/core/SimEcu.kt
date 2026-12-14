@@ -47,6 +47,22 @@ class SimEcu(
     @Volatile var coilMultiplier = intArrayOf(0xA0, 0xA8)
     @Volatile var dwellBase = 39
     private val lastAnswered: Int get() = if (coilPatch) Var.LAST_VALID else Var.LAST_STOCK
+    /** A chip with version 3 of the extension, which streams (see [Stream]). Implies [coilPatch]. */
+    @Volatile var streamPatch = false
+        set(v) { field = v; if (v) coilPatch = true }
+    /** The fastest the cable can carry: a cable that cannot hold the stream's speed garbles it. */
+    @Volatile var cableMaxBaud = 1_000_000
+    @Volatile var streaming = false
+        private set
+    /** Bytes the ECU took as a stop or keep-alive while streaming, and frames it sent. */
+    @Volatile var streamFrames = 0
+        private set
+    private var streamStartsAt = 0L
+    private var nextFrameAt = 0L
+    private var keepUntil = 0L
+    private var seq = 0
+    private var stopping = false
+    private val frameNanos = (Stream.FRAME_MS * 1_000_000).toLong()
     @Volatile var sensorsUnplugged = false
     private var ecuBaud = 1200
     private var connectIdx = 0
@@ -71,6 +87,7 @@ class SimEcu(
     @Synchronized
     fun powerOn() {
         powered = true
+        streaming = false; stopping = false
         ecuBaud = 1200
         connectIdx = 0
         inDiag = false
@@ -87,6 +104,7 @@ class SimEcu(
     @Synchronized
     fun powerOff() {
         powered = false
+        streaming = false
         inDiag = false
         testStarted = false
         rx.clear()
@@ -151,11 +169,11 @@ class SimEcu(
                 Var.SCREW_IN_USE -> if (screwInUse || kotlin.math.abs(screw - screwAtKeyOn) > MixtureScrew.ARM_COUNTS) { screwInUse = true; 0xFF } else 0
                 Var.PATCH_MARK_1 -> 0x16
                 Var.PATCH_MARK_2 -> 0x4D
-                Var.PATCH_VERSION -> if (coilPatch) 0x02 else 0x01
+                Var.PATCH_VERSION -> if (streamPatch) 0x03 else if (coilPatch) 0x02 else 0x01
                 Var.SCREW_GAIN -> 0x80
                 else -> 0x00
             }
-            Var.PATCH_FEATURES -> (if (screwPatch) 0x01 else 0) or 0x02
+            Var.PATCH_FEATURES -> (if (screwPatch) 0x01 else 0) or 0x02 or (if (streamPatch) 0x04 else 0)
             Var.PATCH_TOP -> Var.LAST_VALID
             Var.COIL1_DWELL -> coilDwellTicks[0] shr 8
             Var.COIL1_DWELL + 1 -> coilDwellTicks[0] and 0xFF
@@ -182,9 +200,45 @@ class SimEcu(
         else -> 10
     } * testTimeScale).toLong()
 
+    private fun streamValues(): Map<String, Int> {
+        fun w(hi: Int) = (variable(hi) shl 8) or variable(hi + 1)
+        val inj = w(Var.INJ_MSB)
+        return mapOf(
+            "rev" to w(Var.REV_MSB), "inj_h" to inj, "inj_v" to (inj * 103 / 100), "advance" to variable(Var.ADVANCE),
+            "baro" to variable(Var.BARO), "air" to variable(Var.AIR_TEMP), "water" to variable(Var.WATER_TEMP),
+            "tps" to variable(Var.TPS), "battery" to variable(Var.BATTERY), "tps_trim" to variable(Var.TPS_TRIM),
+            "fgstat" to variable(Var.FGSTAT), "sensor_err" to curSensorErr, "output_err" to 0, "function_err" to 0,
+            "screw" to variable(Var.SCREW), "screw_in_use" to variable(Var.SCREW_IN_USE),
+            "dwell_1" to coilDwellTicks[0], "dwell_2" to coilDwellTicks[1], "charge_1" to coilChargeTicks[0],
+            "charge_2" to coilChargeTicks[1], "mult_1" to coilMultiplier[0], "mult_2" to coilMultiplier[1],
+            "dwell_base" to dwellBase, "coil_status" to 0x01,
+        )
+    }
+
+    private fun streamTick() {
+        val t = now()
+        if (ecuBaud != Stream.BAUD) {
+            if (t >= streamStartsAt) { ecuBaud = Stream.BAUD; nextFrameAt = t; keepUntil = t + ms(2_050) }
+            return
+        }
+        while (t >= nextFrameAt) {
+            if (stopping || t > keepUntil) {
+                streaming = false; stopping = false; ecuBaud = 7812
+                return
+            }
+            val bytes = Stream.frame(++seq, streamValues())
+            val per = 40_000L    // a byte at 250,000 baud
+            val garbled = cableMaxBaud < Stream.BAUD
+            bytes.forEachIndexed { i, b -> rx.add(Pending(nextFrameAt + i * per, if (garbled) (b * 7 + i) and 0xFF else b, Stream.BAUD)) }
+            streamFrames++
+            nextFrameAt += frameNanos
+        }
+    }
+
     /** Finish a running test if its time is up. Called from the read loop. */
     @Synchronized
     private fun tick() {
+        if (streaming) streamTick()
         if (testStarted && testCode != 0 && now() >= testEndsAt) {
             if (testCode == 0x84 && !testCancelled) {
                 savedSensorErr = 0; savedOutputErr = 0; savedSensorSign = 0
@@ -209,6 +263,21 @@ class SimEcu(
                     if (b == 0xCC && gapMs in 85..131) { inDiag = true; ecuBaud = 7812 }
                 }
             }
+            return
+        }
+        if (streaming) {
+            // only two bytes mean anything, and only between frames (the line is quiet then)
+            if (ecuBaud != Stream.BAUD) return
+            when (b) {
+                Stream.KEEP -> keepUntil = now() + ms(2_050)
+                Stream.STOP -> stopping = true
+            }
+            return
+        }
+        if (streamPatch && b == Stream.START && !testStarted) {
+            ecuSend(Stream.ACK)
+            streaming = true; stopping = false
+            streamStartsAt = now() + ms(8)
             return
         }
         if (testStarted) {

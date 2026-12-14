@@ -78,6 +78,8 @@ data class Ui(
     val adapterWarning: String? = null,
     val live: LiveData? = null,
     val pollHz: Double = 0.0,
+    /** Samples are coming from the ECU's own stream rather than from requests. */
+    val streaming: Boolean = false,
     val faults: FaultReport? = null,
     val partNo: String? = null,
     val wakeCode: String? = null,
@@ -863,7 +865,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                             val lam1 = if (d.lambda1 != null || _ui.value.lam1Means != null) lam1Means.snapshot() else null
                             val lam2 = if (d.lambda2 != null || _ui.value.lam2Means != null) lam2Means.snapshot() else null
                             _ui.update {
-                                val base = it.copy(pollHz = rate, rec = recNow, gps = gps, heat = heat, cell = cell,
+                                val base = it.copy(pollHz = rate, streaming = session.streaming, rec = recNow, gps = gps, heat = heat, cell = cell,
                                     phoneBaro = sensors.pressureMmHg(), screw = screw, coils = coils,
                                     injMeans = injMeans.snapshot(), advMeans = advMeans.snapshot(), lam1Means = lam1, lam2Means = lam2,
                                     sweep = sweep?.result() ?: it.sweep)
@@ -879,7 +881,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                             // ECU, or the key going off. Either way, try to get the session back:
                             // a recording in progress carries on with a gap in it.
                             log("Lost contact with the ECU. Trying to reconnect")
-                            _ui.update { it.copy(conn = Conn.CONNECTING, status = "Reconnecting", pollHz = 0.0, cell = null) }
+                            _ui.update { it.copy(conn = Conn.CONNECTING, status = "Reconnecting", pollHz = 0.0, streaming = false, cell = null) }
                             try {
                                 session.connect(RECONNECT_WINDOW_MS, { s -> setStatus("Reconnecting. $s") }, { stop })
                             } catch (e: EcuException) {
@@ -909,7 +911,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 sensors.stopBarometer()
                 runCatching { session.close() }
                 log(endStatus)
-                _ui.update { it.copy(conn = Conn.DISCONNECTED, status = endStatus, test = null, pollHz = 0.0, cell = null) }
+                _ui.update { it.copy(conn = Conn.DISCONNECTED, status = endStatus, test = null, pollHz = 0.0, streaming = false, cell = null) }
             }
         }
     }
@@ -956,7 +958,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.12.0"
+    const val VERSION = "0.13.0"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"

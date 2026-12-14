@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -572,8 +573,8 @@ class EcuTest {
         // the phone's pressure has its own column, empty when the phone has no sensor
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,,,,,,,,,,"))
-        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,,,,,,,,,,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,,,,,,,,,,,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,,,,,,,,,,,"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
         assertTrue(CsvLog.HEADER.contains(",phone_baro_mmhg"))
     }
@@ -610,8 +611,8 @@ class EcuTest {
         // the position has its own column in a log row, empty from a stock chip
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227,,,,,,,,"))
-        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw,lambda_1,lambda_2,wb1_v,wb2_v,coil1_dwell_ms,coil2_dwell_ms,coil1_charge_ms,coil2_charge_ms"))
+        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227,,,,,,,,,"))
+        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw,lambda_1,lambda_2,wb1_v,wb2_v,coil1_dwell_ms,coil2_dwell_ms,coil1_charge_ms,coil2_charge_ms,inj_vert_ms"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
     }
 
@@ -658,7 +659,7 @@ class EcuTest {
         e.connect(5_000, {})
         assertTrue(e.detectExtensions())
         assertTrue(e.screwReadout && e.coilReadout)
-        assertTrue(lines.any { it.startsWith("Chip extension version 2: mixture screw and coil dwell") }, lines.joinToString())
+        assertTrue(lines.any { it.startsWith("Chip extension version 2: mixture screw, coil dwell") }, lines.joinToString())
         assertTrue(lines.any { it.startsWith("Coils: dwell 3.12 and 3.28 ms") }, lines.joinToString())
         val c = e.readCoils()!!
         assertEquals(listOf(3120, 3280), c.dwellUs)
@@ -677,7 +678,77 @@ class EcuTest {
         assertEquals(false, s.screwReadout)                                   // extension without the screw
         val got = s.next().data
         assertEquals(3120, got.coils!!.dwellUs[0])
-        assertTrue(CsvLog.row(1.0, got, PhoneData()).endsWith(",3.120,3.280,2.420,2.660"))
+        assertTrue(CsvLog.row(1.0, got, PhoneData()).endsWith(",3.120,3.280,2.420,2.660,"))
         s.close()
+    }
+
+    @Test fun streamsFromAChipThatCanAndFallsBackWhenItCannot() {
+        // a frame survives a round trip, and junk and partial frames around it are skipped
+        val vals = Stream.FIELDS.associate { (name, n) -> name to if (n == 2) 0x1234 else 0x42 }
+        val buf = (listOf(0x52, 0xA5, 0x01) + Stream.frame(7, vals) + Stream.frame(8, vals).take(10)).toMutableList()
+        val (seq, got) = Stream.take(buf)!!
+        assertEquals(7, seq); assertEquals(vals, got)
+        assertNull(Stream.take(buf))                                           // the second one is not whole yet
+        val bad = Stream.frame(9, vals).toMutableList(); bad[10] = bad[10] xor 1
+        assertNull(Stream.take(bad))                                           // a wrong sum is never taken
+
+        // a chip that streams: samples come from frames, far faster than polling
+        val sim = SimEcu(lineEcho = true); sim.streamPatch = true; sim.screwPatch = true; sim.engineRunning = true; sim.powerOn()
+        val lines = mutableListOf<String>()
+        val s = CableSession(sim) { lines += it }
+        s.connect(5_000, {})
+        assertTrue(s.detectExtensions())
+        assertTrue(lines.any { it.startsWith("Chip extension version 3: mixture screw, coil dwell, stream") }, lines.joinToString())
+        val first = s.next()
+        assertTrue(s.streaming, lines.joinToString())
+        assertTrue(lines.any { it.startsWith("Streaming at 250,000 baud") })
+        val t0 = System.nanoTime()
+        var n = 0
+        while (System.nanoTime() - t0 < 1_000_000_000L) { s.next(); n++ }
+        assertTrue(n in 50..70, "$n samples in a second")
+        val d = s.next().data
+        assertTrue(d.rpm > 0)
+        assertEquals(3120, d.coils!!.dwellUs[0])
+        assertEquals(d.injectorMs * 1.03, d.injectorVertMs!!, 0.01)
+        assertNotNull(s.screw); assertNotNull(s.coils)
+        assertTrue(first.data.injectorVertMs != null)
+        // keep-alives keep it going for longer than the ECU's two-second patience
+        val t1 = System.nanoTime()
+        while (System.nanoTime() - t1 < 3_000_000_000L) s.next()
+        assertTrue(sim.streaming)
+        // reading faults stops the stream, answers normally, and the next sample starts it again
+        val f = s.readFaults()
+        assertFalse(s.streaming); assertFalse(sim.streaming)
+        assertTrue(f.stored.isNotEmpty())
+        s.next()
+        assertTrue(s.streaming)
+        // the tests still work: the stream is stopped first
+        sim.engineRunning = false
+        assertEquals(TestOutcome.PASSED, s.runTest(ActuatorTest.TACH, {}, { false }))
+        s.close()
+        assertFalse(sim.streaming)
+
+        // a cable that cannot hold 250,000 baud: the app goes back to polling, and says why
+        val slow = SimEcu(lineEcho = true); slow.streamPatch = true; slow.cableMaxBaud = 115_200; slow.powerOn()
+        val said = mutableListOf<String>()
+        val p = CableSession(slow) { said += it }
+        p.connect(5_000, {})
+        assertTrue(p.detectExtensions())
+        val polled = p.next()
+        assertFalse(p.streaming)
+        assertTrue(said.any { it.contains("no good frame arrived at 250,000 baud") }, said.joinToString())
+        assertTrue(polled.data.injectorVertMs == null)
+        repeat(3) { p.next() }                                                 // polling works, and it does not ask again
+        assertEquals(1, said.count { it.contains("no good frame") })
+        p.close()
+
+        // a stock chip is never asked
+        val stock = SimEcu(lineEcho = true); stock.powerOn()
+        val q = CableSession(stock) {}
+        q.connect(5_000, {})
+        assertFalse(q.detectExtensions())
+        repeat(3) { q.next() }
+        assertFalse(q.streaming)
+        q.close()
     }
 }

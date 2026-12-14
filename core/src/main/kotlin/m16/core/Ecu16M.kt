@@ -64,6 +64,8 @@ class Ecu16M(
      * finally waits for the power-on wake-up code while the user cycles the key.
      */
     fun connect(waitForKeyMs: Long, status: (String) -> Unit, cancelled: () -> Boolean = { false }) {
+        streaming = false
+        frameBuf.clear()
         status("Checking for an ECU already in diagnostic mode")
         t.setBaud(BAUD_DIAG)
         sleep(40)
@@ -281,6 +283,7 @@ class Ecu16M(
 
     private fun readVarOnce(code: Int): Int {
         require(code in 1..Var.LAST_VALID) { "request code out of range" }
+        check(!streaming) { "the ECU answers no requests while it streams" }
         gapAfterReply()
         val sent = System.nanoTime()
         t.write(byteArrayOf(code.toByte()))
@@ -333,6 +336,7 @@ class Ecu16M(
     )
 
     fun readFaults(): FaultReport {
+        stopStream()
         val raw = LinkedHashMap<Int, Int>()
         for (c in Faults.codes) raw[c] = readVar(c)
         log("Fault bytes: " + raw.entries.joinToString(" ") { "${it.key.hex2()}=${it.value.hex2()}" })
@@ -350,7 +354,7 @@ class Ecu16M(
     val coilReadout: Boolean get() = extension.coils
 
     /** See [ChipExtension.detect]. */
-    fun detectExtensions(): Boolean = extension.detect()
+    fun detectExtensions(): Boolean { stopStream(); return extension.detect() }
 
     /** The old name, from when the screw was all a chip could add. */
     fun detectScrewReadout(): Boolean = detectExtensions() && screwReadout
@@ -361,7 +365,122 @@ class Ecu16M(
     /** The coils as they stand now, or null when the chip cannot report them. */
     fun readCoils(): CoilReadout? = extension.readCoils()
 
+    /** The screw from a stream frame, with what was learned about it when the chip was detected. */
+    fun screwFromStream(v: Map<String, Int>): MixtureScrew? = extension.screwFrom(v.getValue("screw"), v.getValue("screw_in_use"))
+
+    // ---------------------------------------------------------------- stream
+
+    /** True once [detectExtensions] has found a chip that can stream. */
+    val canStream: Boolean get() = extension.stream
+
+    /** True while the ECU is streaming and the line is at [Stream.BAUD]. No requests then. */
+    var streaming = false
+        private set
+    private val frameBuf = ArrayList<Int>()
+    private var lastKeepNanos = 0L
+    private var lastSeq = -1
+    /** Frames that went missing between ones that arrived, since the stream started. */
+    var framesMissed = 0
+        private set
+
+    /**
+     * Asks a chip that can stream to start. True once a good frame has arrived at the fast speed;
+     * false, with the line back at the normal speed and requests working, if anything about it
+     * does not work (the cable cannot hold 250,000 baud, say).
+     */
+    @Synchronized
+    fun startStream(): Boolean {
+        if (streaming) return true
+        t.purge()
+        val ack = sendForReply(Stream.START, REPLY_TIMEOUT_MS)
+        if (ack != Stream.ACK) {
+            log("No stream: the ECU answered ${ack?.let { it.hex2() + "h" } ?: "nothing"} to 50h")
+            return false
+        }
+        // The ECU changes speed on the tick after its 5Ah has gone, so within about 8 ms.
+        sleep(15)
+        t.setBaud(Stream.BAUD)
+        t.purge()
+        frameBuf.clear(); lastSeq = -1; framesMissed = 0
+        streaming = true
+        lastKeepNanos = System.nanoTime()
+        val first = runCatching { readFrame(400) }.getOrNull()
+        if (first != null) {
+            log("Streaming at 250,000 baud: a frame every %.1f ms".format(Stream.FRAME_MS))
+            return true
+        }
+        log("The chip agreed to stream but no good frame arrived at 250,000 baud (the cable may not manage that speed); polling instead")
+        stopStream()
+        return false
+    }
+
+    /**
+     * The next frame, as values by name. Says the tester is still there every half second, just
+     * after a frame, when the ECU is listening. Throws [EcuException] if none arrives in time.
+     */
+    @Synchronized
+    fun readFrame(timeoutMs: Int = 300): Map<String, Int> {
+        check(streaming)
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            Stream.take(frameBuf)?.let { (seq, v) ->
+                if (lastSeq >= 0) framesMissed += ((seq - lastSeq - 1) and 0xFF)
+                lastSeq = seq
+                val now = System.nanoTime()
+                if (now - lastKeepNanos >= Stream.KEEP_EVERY_MS * 1_000_000) {
+                    t.write(byteArrayOf(Stream.KEEP.toByte()))
+                    lastKeepNanos = now
+                }
+                return v
+            }
+            val left = ((deadline - System.nanoTime()) / 1_000_000).toInt()
+            if (left <= 0) throw EcuException("No stream frame for $timeoutMs ms")
+            val got = t.read(64, minOf(left, 20))
+            for (b in got) frameBuf += b.toInt() and 0xFF
+            if (frameBuf.size > 4096) frameBuf.subList(0, frameBuf.size - 256).clear()
+        }
+    }
+
+    /**
+     * Ends the stream and puts the line back at the normal speed. The ECU only hears the stop in
+     * the gap after a frame, so it is sent straight after one, a few times if need be. If it never
+     * takes, the ECU stops by itself two seconds after the last keep-alive.
+     */
+    @Synchronized
+    fun stopStream() {
+        if (!streaming) return
+        var stopped = false
+        for (attempt in 1..8) {
+            runCatching { readFrame(100) }
+            t.write(byteArrayOf(Stream.STOP.toByte()))
+            sleep(25)
+            t.purge(); frameBuf.clear()
+            if (t.read(1, 45).isEmpty()) { stopped = true; break }
+        }
+        streaming = false
+        t.setBaud(BAUD_DIAG)
+        sleep(10)
+        t.purge()
+        if (!stopped) {
+            log("The ECU did not take the stop; waiting for it to stop by itself")
+            sleep(2_300)
+            t.purge()
+        }
+        if (framesMissed > 0) log("Stream ended; $framesMissed frames went missing")
+        lastRxNanos = 0L
+    }
+
+    /** Forget a stream without asking the ECU anything: after it has reset, it is not streaming. */
+    fun forgetStream() {
+        if (!streaming) return
+        streaming = false
+        frameBuf.clear()
+        t.setBaud(BAUD_DIAG)
+        t.purge()
+    }
+
     fun readPartNumber(): String {
+        stopStream()
         val sb = StringBuilder()
         for (c in Var.PART_NO_FIRST..Var.PART_NO_LAST) {
             val v = readVar(c)
@@ -393,6 +512,7 @@ class Ecu16M(
      */
     @Synchronized
     fun runTest(test: ActuatorTest, progress: (String) -> Unit, cancelRequested: () -> Boolean): TestOutcome {
+        stopStream()
         gapAfterReply()
         t.purge()
         progress("Entering test mode")
@@ -443,5 +563,5 @@ class Ecu16M(
     }
 
     /** True if the ECU still answers after a test. If not, the caller should run [connect] again. */
-    fun stillConnected(): Boolean = probe()
+    fun stillConnected(): Boolean = if (streaming) runCatching { readFrame(300) }.isSuccess else probe()
 }

@@ -40,6 +40,8 @@ interface EcuSession {
     fun resetPolling()
     fun runTest(test: ActuatorTest, progress: (String) -> Unit, cancelRequested: () -> Boolean): TestOutcome
     fun stillConnected(): Boolean
+    /** True while samples come from the ECU's own stream (a chip with version 3 of the extension). */
+    val streaming: Boolean get() = false
     /** Pass on a change of wideband calibration. Only the daughter box has any use for it. */
     fun recalibrate() {}
     fun close()
@@ -66,14 +68,33 @@ class CableSession(private val transport: Transport, log: (String) -> Unit = {})
         ecu.connect(waitForKeyMs, status, cancelled)
     override fun readPartNumber(): String = ecu.readPartNumber()
     override fun readFaults(): FaultReport = ecu.readFaults()
+    /** Whether to ask a chip that can stream for it. Turn off to compare with polling. */
+    @Volatile var streamWanted = true
+    private var streamRefused = false
+    /** True while samples come from the ECU's own stream rather than from requests. */
+    override val streaming: Boolean get() = ecu.streaming
+
     override fun detectExtensions(): Boolean {
         screwReadAt = 0L; screw = null; coilsReadAt = 0L; coils = null
+        streamRefused = false
         return ecu.detectExtensions()
     }
-    override fun readScrew(): MixtureScrew? = ecu.readScrew()
-    override fun readCoils(): CoilReadout? = ecu.readCoils()
+    override fun readScrew(): MixtureScrew? = if (ecu.streaming) screw else ecu.readScrew()
+    override fun readCoils(): CoilReadout? = if (ecu.streaming) coils else ecu.readCoils()
 
     override fun next(): Sampled {
+        if (ecu.canStream && streamWanted && !streamRefused && !ecu.streaming) {
+            if (!ecu.startStream()) streamRefused = true
+        }
+        if (ecu.streaming && !streamWanted) ecu.stopStream()
+        if (ecu.streaming) {
+            val v = ecu.readFrame()
+            val at = System.nanoTime()
+            val d = Stream.liveData(v, screw = ecu.screwReadout, coils = ecu.coilReadout)
+            if (ecu.screwReadout) screw = ecu.screwFromStream(v)
+            if (ecu.coilReadout) coils = d.coils
+            return Sampled(d, at)
+        }
         val polled = poller.next()
         val at = System.nanoTime()
         // the screw only moves when someone turns it: once a second is plenty
@@ -92,11 +113,11 @@ class CableSession(private val transport: Transport, log: (String) -> Unit = {})
         return Sampled(d, at)
     }
 
-    override fun resetPolling() = poller.reset()
+    override fun resetPolling() { ecu.forgetStream(); poller.reset() }
     override fun runTest(test: ActuatorTest, progress: (String) -> Unit, cancelRequested: () -> Boolean): TestOutcome =
         ecu.runTest(test, progress, cancelRequested)
     override fun stillConnected(): Boolean = ecu.stillConnected()
-    override fun close() = transport.close()
+    override fun close() { runCatching { ecu.stopStream() }; transport.close() }
 }
 
 /** The radio link to a daughter box, one frame at a time. Bluetooth on a phone, a pipe in the tests. */

@@ -60,6 +60,105 @@ object Var {
     const val LAST_VALID = 0x4F
 }
 
+/**
+ * The stream, from a chip carrying version 3 of the diagnostic extension (feature bit 2). Asked
+ * for with [START] at the normal speed, the ECU answers [ACK], moves to [BAUD], and from then on
+ * sends a frame every fourth tick (16.4 ms) without being asked: [HEADER], the number of values,
+ * a frame count, the values in [FIELDS] order, and the sum of all of it. It answers no requests
+ * meanwhile. [KEEP] at least every two seconds keeps it going; [STOP] ends it, and the ECU goes
+ * back to the normal speed. Both are only heard in the gap between frames, so a tester sends them
+ * straight after one arrives.
+ */
+object Stream {
+    const val START = 0x50
+    const val ACK = 0x5A
+    const val STOP = 0x51
+    const val KEEP = 0x52
+    const val BAUD = 250_000
+    const val HEADER = 0xA5
+    const val FRAME_MS = 16.384
+    /** How often a tester says it is still there. The ECU gives up after about two seconds. */
+    const val KEEP_EVERY_MS = 500L
+
+    /** Each value in a frame: its name and how many bytes (2 = a word, high byte first). */
+    val FIELDS = listOf(
+        "rev" to 2, "inj_h" to 2, "inj_v" to 2, "advance" to 1, "baro" to 1, "air" to 1, "water" to 1,
+        "tps" to 1, "battery" to 1, "tps_trim" to 1, "fgstat" to 1, "sensor_err" to 1, "output_err" to 1,
+        "function_err" to 1, "screw" to 1, "screw_in_use" to 1, "dwell_1" to 2, "dwell_2" to 2,
+        "charge_1" to 2, "charge_2" to 2, "mult_1" to 1, "mult_2" to 1, "dwell_base" to 1, "coil_status" to 1,
+    )
+    val VALUES = FIELDS.sumOf { it.second }
+
+    /** The values of one frame by name. */
+    fun values(bytes: List<Int>): Map<String, Int> {
+        require(bytes.size == VALUES)
+        val out = LinkedHashMap<String, Int>()
+        var k = 0
+        for ((name, n) in FIELDS) {
+            out[name] = if (n == 2) (bytes[k] shl 8) or bytes[k + 1] else bytes[k]
+            k += n
+        }
+        return out
+    }
+
+    /** The bytes of a whole frame for [values] (by name; anything missing is 0). */
+    fun frame(seq: Int, values: Map<String, Int>): List<Int> {
+        val body = ArrayList<Int>()
+        body += HEADER; body += VALUES; body += seq and 0xFF
+        for ((name, n) in FIELDS) {
+            val v = values[name] ?: 0
+            if (n == 2) { body += (v shr 8) and 0xFF; body += v and 0xFF } else body += v and 0xFF
+        }
+        return body + (body.sum() and 0xFF)
+    }
+
+    /**
+     * Finds the first good frame in [buf] and removes everything up to its end. Bytes before it
+     * (a partial frame, the tester's own echo) are dropped. Returns the frame count and values, or
+     * null if no whole good frame is there yet.
+     */
+    fun take(buf: MutableList<Int>): Pair<Int, Map<String, Int>>? {
+        while (buf.isNotEmpty()) {
+            val i = buf.indexOf(HEADER)
+            if (i < 0) { buf.clear(); return null }
+            if (i > 0) repeat(i) { buf.removeAt(0) }
+            if (buf.size < 2) return null
+            if (buf[1] != VALUES) { buf.removeAt(0); continue }
+            val len = 3 + VALUES + 1
+            if (buf.size < len) return null
+            if (buf.subList(0, len - 1).sum() and 0xFF != buf[len - 1]) { buf.removeAt(0); continue }
+            val seq = buf[2]
+            val v = values(buf.subList(3, 3 + VALUES).toList())
+            repeat(len) { buf.removeAt(0) }
+            return seq to v
+        }
+        return null
+    }
+
+    /** A frame as the app's live data, with what the chip's features allow. */
+    fun liveData(v: Map<String, Int>, screw: Boolean, coils: Boolean): LiveData = LiveData(
+        rpm = Scale.rpm(v.getValue("rev")),
+        injectorMs = Scale.injectorMs(v.getValue("inj_h")),
+        advanceDeg = Scale.advance(v.getValue("advance")),
+        baroMmHg = Scale.baro(v.getValue("baro")),
+        airTempC = Scale.temp(v.getValue("air")),
+        waterTempC = Scale.temp(v.getValue("water")),
+        tpsRaw = v.getValue("tps"),
+        batteryV = Scale.battery(v.getValue("battery")),
+        tpsTrimRaw = v.getValue("tps_trim"),
+        fgstat = v.getValue("fgstat"),
+        screw = if (screw) v.getValue("screw") else null,
+        baroRaw = v.getValue("baro"),
+        coils = if (coils) CoilReadout(
+            dwellUs = listOf(v.getValue("dwell_1") * 2, v.getValue("dwell_2") * 2),
+            chargeUs = listOf(v.getValue("charge_1") * 2, v.getValue("charge_2") * 2),
+            multiplier = listOf(v.getValue("mult_1"), v.getValue("mult_2")),
+            base = v.getValue("dwell_base"), adaptive = v.getValue("coil_status") and 0x01 != 0,
+        ) else null,
+        injectorVertMs = Scale.injectorMs(v.getValue("inj_v")),
+    )
+}
+
 const val TEMP_OFFSET_C = 55
 const val ADC_VOLTS_PER_COUNT = 5.0 / 255.0
 
@@ -85,6 +184,8 @@ data class LiveData(
     val lambda2: Double? = null,
     /** Coil dwell and charge times, only from a chip with the coil readout. Refreshed every couple of seconds. */
     val coils: CoilReadout? = null,
+    /** The vertical cylinder's injector time. Only the stream carries it: no stock request returns it. */
+    val injectorVertMs: Double? = null,
 ) {
     val tpsVoltsApprox: Double get() = tpsRaw * ADC_VOLTS_PER_COUNT
     val baroMbar: Int get() = Math.round(baroMmHg * 1.33322).toInt()
@@ -353,6 +454,9 @@ class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private 
     /** True once [detect] has found a chip that reports the coils. */
     var coils = false
         private set
+    /** True once [detect] has found a chip that can stream (version 3, feature bit 2). */
+    var stream = false
+        private set
     private var atKeyOn = 0
     private var gain = 0x80
     private var allowed = true
@@ -365,7 +469,7 @@ class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private 
      * have been changed.
      */
     fun detect(): Boolean {
-        present = false; coils = false; version = 0; top = Var.LAST_STOCK
+        present = false; coils = false; stream = false; version = 0; top = Var.LAST_STOCK
         val mark = readMany(listOf(Var.PATCH_MARK_1, Var.PATCH_MARK_2))
         if (mark[Var.PATCH_MARK_1] != 0x16 || mark[Var.PATCH_MARK_2] != 0x4D) {
             log("Stock diagnostic table: no screw or coil readout in this chip")
@@ -385,9 +489,10 @@ class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private 
         kneeHi = v.getValue(Var.SCREW_KNEE_HI)
         present = features and 0x01 != 0
         coils = features and 0x02 != 0 && top >= Var.COIL_STATUS
+        stream = version >= 3 && features and 0x04 != 0
         log("Chip extension version $version: " + listOfNotNull(
-            if (present) "mixture screw" else null, if (coils) "coil dwell" else null,
-        ).joinToString(" and ").ifEmpty { "nothing this app knows" } + if (version >= 2) ", requests up to ${top.hex2()}h" else "")
+            if (present) "mixture screw" else null, if (coils) "coil dwell" else null, if (stream) "stream" else null,
+        ).joinToString(", ").ifEmpty { "nothing this app knows" } + if (version >= 2) ", requests up to ${top.hex2()}h" else "")
         if (present) {
             val now = read()
             log("Mixture screw: position ${now?.position?.hex2()}h, ${atKeyOn.hex2()}h at key-on, " +
@@ -400,7 +505,7 @@ class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private 
                 c.multiplier[0].hex2() + "h", c.multiplier[1].hex2() + "h", c.fixedDwellUs / 1000.0,
                 if (c.adaptive) "" else ", adjustment not in use"))
         }
-        return present || coils
+        return present || coils || stream
     }
 
     /** The screw as it stands now, or null when the chip cannot report it. Two requests. */
@@ -412,6 +517,11 @@ class ChipExtension(private val readMany: (List<Int>) -> Map<Int, Int>, private 
             gain = gain, allowedByChip = allowed, kneeHi = kneeHi,
         )
     }
+
+    /** The screw from values already in hand (a stream frame), or null when the chip cannot report it. */
+    fun screwFrom(position: Int, inUse: Int): MixtureScrew? = if (!present) null else MixtureScrew(
+        position = position, atKeyOn = atKeyOn, inUse = inUse != 0, gain = gain, allowedByChip = allowed, kneeHi = kneeHi,
+    )
 
     /** The coils as they stand now, or null when the chip cannot report them. Twelve requests. */
     fun readCoils(): CoilReadout? {

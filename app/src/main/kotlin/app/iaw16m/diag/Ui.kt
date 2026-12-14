@@ -296,7 +296,7 @@ private fun LiveScreen(ui: Ui, live: History, onHold: () -> Unit, onTrace: (Trac
             Tile("Air", d.airTempC.toString(), "°C", Modifier.weight(1f), sub = "${Scale.cToF(d.airTempC)} °F", trace = Trace.AIR, traces = traces)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("Injector", "%.2f".format(d.injectorMs), "ms", Modifier.weight(1f), sub = "horizontal cylinder", trace = Trace.INJECTOR, traces = traces)
+            Tile("Injector", "%.2f".format(d.injectorMs), "ms", Modifier.weight(1f), sub = d.injectorVertMs?.let { "horizontal; vertical %.2f".format(it) } ?: "horizontal cylinder", trace = Trace.INJECTOR, traces = traces)
             Tile("Advance", "%.1f".format(d.advanceDeg), "°", Modifier.weight(1f), trace = Trace.ADVANCE, traces = traces)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -309,7 +309,8 @@ private fun LiveScreen(ui: Ui, live: History, onHold: () -> Unit, onTrace: (Trac
             LambdaTile("Lambda 2", d.lambda2, d.wb2Volts, ui.wideband[1], Modifier.weight(1f), Trace.LAMBDA_2, traces)
         }
         Text(
-            "ECU polled %.1f times/s   status byte %sh   crank sensor %s".format(ui.pollHz, d.fgstat.hex2(), if (d.crankSensorOk) "ok" else "not seen"),
+            (if (ui.streaming) "ECU streaming %.1f frames/s" else "ECU polled %.1f times/s").format(ui.pollHz) +
+                "   status byte %sh   crank sensor %s".format(d.fgstat.hex2(), if (d.crankSensorOk) "ok" else "not seen"),
             color = Dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 4.dp),
         )
         Text(
@@ -361,7 +362,7 @@ private fun RecordScreen(ui: Ui, vm: DiagViewModel, onRecord: () -> Unit, onShar
                         if (r != null) {
                             Text("%d:%02d".format(r.seconds / 60, r.seconds % 60), fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
                                 fontFamily = FontFamily.Monospace, color = Red)
-                            Text("${r.rows} rows, %.1f per second".format(ui.pollHz), color = Dim, fontSize = 13.sp)
+                            Text("${r.rows} rows, %.1f per second".format(ui.pollHz) + if (ui.streaming) ", from the ECU's stream" else "", color = Dim, fontSize = 13.sp)
                         } else {
                             Text("Not recording", fontSize = 20.sp, fontWeight = FontWeight.Medium)
                             Text(if (on) "%.1f samples per second available".format(ui.pollHz) else "Connect first", color = Dim, fontSize = 13.sp)

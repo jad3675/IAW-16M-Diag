@@ -91,16 +91,25 @@ Tests tab gains an Ignition coils card (dwell, charge time and how far each coil
 and the log gains four columns. Useful after fitting different coils. Which coil drives which
 cylinder is not yet known.
 
+- **Version 3** adds a stream. Asked for, the ECU moves its serial line to 250,000 baud and sends
+  a frame of 31 values every 16.4 ms without being asked: about 60 complete samples a second,
+  against roughly 15 by polling, and every value in a frame taken at the same instant. It carries
+  the vertical cylinder's injector time too, which no stock request returns. The app keeps it
+  going with a byte every half second; if the app goes away the ECU stops by itself after two
+  seconds, and a key-off always starts it at the stock speed. Faults and actuator tests stop the
+  stream, use the normal requests, and the stream starts again afterwards. If the cable cannot
+  hold 250,000 baud, the app says so in the log and polls instead.
+
 The patch scripts are not in this repository, and neither are chip images.
 
 ### Logging
 
-One CSV row per ECU sample, about 15 a second on the cable. Columns:
+One CSV row per ECU sample, about 15 a second on the cable (about 60 from a chip that streams). Columns:
 
     time_s, rpm, tps_raw, tps_deg, inj_ms, advance_deg, water_c, air_c, baro_mmhg, battery_v,
     fgstat_hex, rpm_cell, tps_cell, gps_kmh, rpm_per_kmh, gps_lat, gps_lon, gps_acc_m,
     accel_x, accel_y, accel_z, phone_baro_mmhg, mix_screw, baro_raw, lambda_1, lambda_2, wb1_v, wb2_v,
-    coil1_dwell_ms, coil2_dwell_ms, coil1_charge_ms, coil2_charge_ms
+    coil1_dwell_ms, coil2_dwell_ms, coil1_charge_ms, coil2_charge_ms, inj_vert_ms
 
 - Engine speed, throttle and injector time are fresh in every row, spark advance in every other row,
   and the slow values (temperatures, barometer, battery) about once a second.
@@ -116,6 +125,7 @@ One CSV row per ECU sample, about 15 a second on the cable. Columns:
   the ECU has been changed to report it: see below.
 - `coil1_dwell_ms` to `coil2_charge_ms` are each coil's dwell and charge time, read every couple of
   seconds. Empty unless the chip carries the coil readout: see Chip extensions.
+- `inj_vert_ms` is the vertical cylinder's injector time. Only a streaming chip sends it.
 - `phone_baro_mmhg` is the phone's own barometer: true local pressure. Not every phone has one, and
   the column is empty on those that do not. The log viewer turns it into height above the start
   and road gradient. A phone out in the airflow reads high at speed, so compare it with the ECU's
@@ -357,6 +367,12 @@ For anyone writing their own tool, this is what the app does on the wire.
    cancels it. FFh afterwards leaves test mode and the ECU warm-resets.
 
 Codes 8Eh and 8Fh reset the ECU on Ducati firmware. The app cannot send them.
+
+On a chip with version 3 of the extension, 50h starts the stream: the ECU answers 5Ah, then moves
+to 250,000 baud and sends `A5 n seq values... sum` every 16.4 ms, where n is the number of values
+(31) and sum is the low byte of the total of everything before it. 52h keeps it going (at least
+every two seconds), 51h stops it; both are only heard in the gap after a frame. The value order is
+`Stream.FIELDS` in `Model.kt`.
 
 Two details that are easy to get wrong:
 
