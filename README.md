@@ -129,8 +129,13 @@ chip, run in an emulator, not a bike:
   and the throttle sensor table are the same too.
 - The eight actuator tests have the same codes. The setting renames them: the ECU has two injector
   outputs and two coil outputs, and on a four each serves more than one cylinder.
-- The 910 chip drives one output the 750 chip does not, most likely the engine brake valve. It has
-  no test and no fault bit of its own, so the app has nothing to show for it.
+- The two chips drive the same outputs. The 910 program can put two of them to other uses, and one
+  of those is probably the engine brake valve: a table that is on at closed throttle across the
+  rev range, with on and off delays, on the output that is the fault lamp on the 750. Both are
+  switched off in the chip read (their rpm threshold is 16,000), and neither has a test or a fault
+  bit, so the app has nothing to show for them. An F4 1000 chip would say which one is the valve.
+- The fan switches on at 97 °C and off at 92 °C when read with the temperature offset the app
+  uses, which is some evidence the MV temperature readings are right.
 - There is a map grid for each of the two. Loading an MV chip image gives its breakpoints; its
   fuel and spark values are not read yet.
 

@@ -10,9 +10,11 @@ package m16.core
  * The MV entry comes from reading two chips, an F4 750 race chip and a Brutale 910 R chip, not
  * from a bike. In both the request table has the Ducati layout slot for slot, engine speed is
  * timed over the same half turn of the crank and reaches the map through the same arithmetic,
- * the throttle sensor table is the same table, and the eight tests have the same codes. The 910
- * chip drives one output the 750 chip does not (most likely the engine brake valve), but adds no
- * test and no fault bit for it, so there is nothing for a tester to show. Not confirmed on a
+ * the throttle sensor table is the same table, and the eight tests have the same codes. The two
+ * chips drive the same outputs. The 910 program can put two of them to other uses, one of which
+ * is probably the engine brake valve (it takes the place of the 750's fault lamp), but both are
+ * switched off in the chip read, and neither has a test or a fault bit, so there is nothing for
+ * a tester to show. Not confirmed on a
  * bike: which cylinders each injector output and each coil serve, and the scale of the air
  * pressure reading.
  */
