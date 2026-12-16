@@ -682,6 +682,44 @@ class EcuTest {
         s.close()
     }
 
+    @Test fun theBikeChangesWhatThingsAreCalledAndNothingThatIsSent() {
+        try {
+            assertEquals(Bike.DUCATI_TWIN, Bike.current)
+            assertEquals(Bike.DUCATI_TWIN, Bike.of(null)); assertEquals(Bike.DUCATI_TWIN, Bike.of("nonsense"))
+            assertEquals(Bike.MV_750, Bike.of("mv750"))
+            val raw = mapOf(Var.CUR_SENSOR_ERR to 0x02, Var.CUR_OUTPUT_ERR to 0x02)
+            assertEquals(listOf("Barometric pressure sensor", "Ignition coil 1"), Faults.report(raw).current.map { it.name })
+            assertEquals("Horizontal injector", ActuatorTest.INJECTOR_HORIZ.title)
+            val codes = ActuatorTest.entries.map { it.code }
+
+            Bike.current = Bike.MV_750
+            assertEquals(listOf("Air pressure sensor", "Ignition coil 1"), Faults.report(raw).current.map { it.name })
+            assertEquals("Injectors, output 1", ActuatorTest.INJECTOR_HORIZ.title)
+            assertEquals("Injectors, output 2", ActuatorTest.INJECTOR_VERT.title)
+            assertTrue(ActuatorTest.COIL_1.what.contains("pair of cylinders"))
+            assertEquals("Fuel pump", ActuatorTest.FUEL_PUMP.title)                 // where nothing differs, the same words
+            assertEquals(codes, ActuatorTest.entries.map { it.code })
+            assertTrue(ActuatorTest.entries.none { it.code == 0x8E || it.code == 0x8F })
+
+            // the F4's grid: sixteen rising breakpoints on each axis, to 13,800 rpm
+            val g = Bike.MV_750.presets.single()
+            assertEquals(13_800, g.rpmAxis.last())
+            for (axis in listOf(g.rpmAxis, g.tpsAxisWords)) {
+                assertEquals(16, axis.size); assertTrue(axis.toList().zipWithNext().all { (a, b) -> a < b })
+            }
+            assertEquals(3, Bike.DUCATI_TWIN.presets.size)
+
+            // the ECU is spoken to exactly as before: a whole session, with the Ducati scaling
+            val sim = SimEcu(lineEcho = true); sim.engineRunning = true; sim.powerOn()
+            val s = CableSession(sim)
+            s.connect(5_000, {})
+            assertFalse(s.detectExtensions())
+            assertTrue(s.next().data.rpm > 0)
+        } finally {
+            Bike.current = Bike.DUCATI_TWIN
+        }
+    }
+
     @Test fun theVerticalInjectorIsPolledOnlyFromAChipThatReportsIt() {
         // a stock chip: no request returns the vertical injector, so it stays blank
         val stock = SimEcu(lineEcho = true); stock.engineRunning = true; stock.powerOn()

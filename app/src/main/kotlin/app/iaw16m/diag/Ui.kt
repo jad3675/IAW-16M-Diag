@@ -215,6 +215,18 @@ private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit) {
                     OutlinedButton(onClick = vm::disconnect) { Text(if (ui.conn == Conn.CONNECTING) "Cancel" else "Disconnect") }
                 }
             }
+            if (ui.conn == Conn.DISCONNECTED) {
+                // The ECU gives nothing away about the engine it is on, so the rider says.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Bike", color = Dim, fontSize = 13.sp)
+                    m16.core.Bike.entries.forEach { b ->
+                        FilterChip(selected = ui.bike == b, onClick = { vm.setBike(b) }, label = { Text(b.label, fontSize = 12.sp) })
+                    }
+                }
+            }
+            if (ui.bike != m16.core.Bike.DUCATI_TWIN) {
+                Text("${ui.bike.label}: ${ui.bike.detail}.", color = Dim, fontSize = 12.sp)
+            }
             ui.adapterWarning?.let {
                 if (ui.conn != Conn.DISCONNECTED) {
                     Spacer(Modifier.height(6.dp))
@@ -296,7 +308,7 @@ private fun LiveScreen(ui: Ui, live: History, onHold: () -> Unit, onTrace: (Trac
             Tile("Air", d.airTempC.toString(), "°C", Modifier.weight(1f), sub = "${Scale.cToF(d.airTempC)} °F", trace = Trace.AIR, traces = traces)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Tile("Injector", "%.2f".format(d.injectorMs), "ms", Modifier.weight(1f), sub = d.injectorVertMs?.let { "horizontal; vertical %.2f".format(it) } ?: "horizontal cylinder", trace = Trace.INJECTOR, traces = traces)
+            Tile("Injector", "%.2f".format(d.injectorMs), "ms", Modifier.weight(1f), sub = d.injectorVertMs?.let { "horizontal; vertical %.2f".format(it) } ?: ui.bike.injectorOf, trace = Trace.INJECTOR, traces = traces)
             Tile("Advance", "%.1f".format(d.advanceDeg), "°", Modifier.weight(1f), trace = Trace.ADVANCE, traces = traces)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -578,7 +590,7 @@ private fun HeatMap(ui: Ui, onReset: () -> Unit, onLoadChip: () -> Unit, onRemov
                         color = Dim, fontSize = 11.sp,
                     )
                     if (ui.chip == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        m16.core.MapTables.PRESETS.forEachIndexed { i, p ->
+                        ui.bike.presets.forEachIndexed { i, p ->
                             FilterChip(selected = ui.preset == i, onClick = { onPreset(i) }, label = { Text(p.label, fontSize = 12.sp) })
                         }
                     }
@@ -767,6 +779,7 @@ private fun LogScreen(ui: Ui, vm: DiagViewModel, onShare: () -> Unit) {
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Info("Adapter", ui.adapter ?: "none")
+                Info("Bike", ui.bike.label)
                 Info("ECU part number", ui.partNo ?: "not read")
                 Info("Wake-up code", ui.wakeCode ?: "not seen")
                 Info("Line echo", when (ui.echo) { true -> "yes (single-wire K-line)"; false -> "no"; null -> "unknown" })

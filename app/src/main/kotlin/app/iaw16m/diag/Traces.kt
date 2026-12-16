@@ -43,6 +43,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import m16.core.Bike
 import m16.core.Envelope
 import m16.core.History
 import m16.core.Trace
@@ -147,6 +148,7 @@ fun TraceScreen(trace: Trace, live: History, onClose: () -> Unit) {
     // The big number: the average of the last second, which does not flicker with every revolution.
     val newest = remember(tick, frozen, trace) { history.envelope(trace, 1.0, 1).average }
     val vertical = trace == Trace.INJECTOR && history.has(Trace.INJECTOR_VERT)
+    val bike = Bike.current
     val extremes = summary.extremes
 
     Column(Modifier.fillMaxSize().background(TraceBg).systemBarsPadding().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -227,10 +229,13 @@ fun TraceScreen(trace: Trace, live: History, onClose: () -> Unit) {
             listOfNotNull(
                 "The line is the average of the readings in each sliver of time; the band, with Spread on, " +
                     "runs from the lowest to the highest, so a dip too brief to move the line still shows.",
-                if (trace == Trace.RPM) "A twin with 90 degree firing speeds up and slows down every revolution, so engine speed always has a band."
-                else "Amber, faint: engine speed on its own scale of 0 to 11,000 rpm.",
+                if (trace != Trace.RPM) "Amber, faint: engine speed on its own scale of 0 to 11,000 rpm."
+                else if (bike == Bike.DUCATI_TWIN) "A twin with 90 degree firing speeds up and slows down every revolution, so engine speed always has a band."
+                else null,
                 if (vertical) "Blue: the vertical cylinder, on the same scale."
-                else if (trace == Trace.INJECTOR) "Horizontal cylinder only: a stock chip has no request for the vertical one." else null,
+                else if (trace != Trace.INJECTOR) null
+                else if (bike == Bike.DUCATI_TWIN) "Horizontal cylinder only: a stock chip has no request for the vertical one."
+                else "This is ${bike.injectorOf}: the ECU has no request for the other one.",
             ).joinToString(" "),
             color = TraceDim, fontSize = 12.sp,
         )

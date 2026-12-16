@@ -76,7 +76,18 @@ class MapTables(
             tpsLookup = defaultLookup(),
         )
 
-        /** Built-in grids, used until a chip image is loaded. They carry breakpoints only, no map values. */
+        /**
+         * Fuel map breakpoints of an MV Agusta F4 750, from the one chip seen (a race chip). Its
+         * throttle sensor table is the Ducati one, value for value.
+         */
+        val PRESET_F4_750 = MapTables(
+            source = null, label = "F4 750",
+            rpmAxis = intArrayOf(900, 1150, 1800, 2700, 3000, 3500, 5000, 6000, 7000, 8000, 9250, 10500, 11700, 12700, 13200, 13800),
+            tpsAxisWords = intArrayOf(454, 601, 1023, 1227, 1636, 2250, 2863, 3681, 4908, 6544, 8589, 11452, 15133, 19632, 24540, 31698),
+            tpsLookup = defaultLookup(),
+        )
+
+        /** The Ducati grids. Which grids are on offer depends on the bike: see [Bike.presets]. */
         val PRESETS = listOf(PRESET_916, PRESET_748, PRESET_996)
         val DEFAULT = PRESET_916
     }

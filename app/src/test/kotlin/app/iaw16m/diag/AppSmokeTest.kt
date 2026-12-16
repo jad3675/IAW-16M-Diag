@@ -292,6 +292,34 @@ class AppSmokeTest {
         vm.disconnect()
     }
 
+    /** Picking the bike renames things, swaps the grid, is remembered, and a fresh install is still a Ducati. */
+    @Test fun theBikeIsPickedByHandAndRemembered() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("settings", 0)
+        prefs.edit().clear().commit()
+        try {
+            val vm = DiagViewModel(app)
+            assertEquals(m16.core.Bike.DUCATI_TWIN, vm.ui.value.bike)
+            assertEquals("916", m16.core.MapGrid.tables.label)
+            compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
+            compose.onNodeWithText("MV Agusta 750").performClick()
+            compose.waitForIdle()
+            assertEquals(m16.core.Bike.MV_750, vm.ui.value.bike)
+            assertEquals("F4 750", m16.core.MapGrid.tables.label)
+            assertEquals("Injectors, output 1", m16.core.ActuatorTest.INJECTOR_HORIZ.title)
+
+            val again = DiagViewModel(app)                      // the next launch
+            assertEquals(m16.core.Bike.MV_750, again.ui.value.bike)
+            again.setBike(m16.core.Bike.DUCATI_TWIN)
+            assertEquals("916", m16.core.MapGrid.tables.label)
+            assertEquals("Horizontal injector", m16.core.ActuatorTest.INJECTOR_HORIZ.title)
+        } finally {
+            m16.core.Bike.current = m16.core.Bike.DUCATI_TWIN
+            m16.core.MapGrid.tables = m16.core.MapTables.DEFAULT
+            prefs.edit().clear().commit()
+        }
+    }
+
     /** The button answers in place, ignores an earlier Skip, and counts as the day's check. */
     @Test fun checkingForUpdatesByHand() {
         val app = ApplicationProvider.getApplicationContext<Application>()

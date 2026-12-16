@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import m16.core.ActuatorTest
+import m16.core.Bike
 import m16.core.CellDiff
 import m16.core.CellMeans
 import m16.core.CellUsage
@@ -102,8 +103,10 @@ data class Ui(
     val track: TrackUi? = null,
     /** File name of the chip image the map grid was read from, if one is loaded. */
     val chip: String? = null,
-    /** Which built-in grid is in use when no chip image is loaded. */
+    /** Which built-in grid is in use when no chip image is loaded: an index into the bike's presets. */
     val preset: Int = 0,
+    /** Which bike the ECU is on. Nothing the ECU sends says, so it is a setting. */
+    val bike: Bike = Bike.DUCATI_TWIN,
     /** Mean injector time (ms) and spark advance (degrees) measured in each cell; NaN where not visited. */
     val injMeans: FloatArray? = null,
     val advMeans: FloatArray? = null,
@@ -678,17 +681,38 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Picks the built-in grid. It applies straight away unless a chip image is loaded, which takes precedence. */
     fun setPreset(i: Int) {
-        val n = i.coerceIn(0, MapTables.PRESETS.size - 1)
-        prefs.edit().putInt("preset", n).apply()
+        val bike = _ui.value.bike
+        val n = i.coerceIn(0, bike.presets.size - 1)
+        prefs.edit().putInt(presetKey(bike), n).apply()
         _ui.update { it.copy(preset = n) }
-        if (_ui.value.chip == null) useTables(MapTables.PRESETS[n])
+        if (_ui.value.chip == null) useTables(bike.presets[n])
+    }
+
+    // The Ducati grid keeps the key it had before there was a choice of bike.
+    private fun presetKey(bike: Bike) = if (bike == Bike.DUCATI_TWIN) "preset" else "preset.${bike.id}"
+
+    /**
+     * Says which bike the ECU is on. It changes what readings, tests and faults are called and which
+     * map grids are on offer; what is sent to the ECU is the same either way.
+     */
+    fun setBike(bike: Bike) {
+        if (bike == _ui.value.bike) return
+        prefs.edit().putString("bike", bike.id).apply()
+        Bike.current = bike
+        val n = prefs.getInt(presetKey(bike), 0).coerceIn(0, bike.presets.size - 1)
+        // faults already read were named for the other bike
+        _ui.update { it.copy(bike = bike, preset = n, faults = null) }
+        if (_ui.value.chip == null) useTables(bike.presets[n])
+        log("Bike: ${bike.label} (${bike.detail})")
     }
 
     private fun restoreChip() {
-        val n = prefs.getInt("preset", 0).coerceIn(0, MapTables.PRESETS.size - 1)
+        val bike = Bike.of(prefs.getString("bike", null))
+        Bike.current = bike
+        val n = prefs.getInt(presetKey(bike), 0).coerceIn(0, bike.presets.size - 1)
         val idle = prefs.getInt("idleModel", 0).coerceIn(0, Throttle.idleTargets.size - 1)
-        _ui.update { it.copy(preset = n, idleModel = idle) }
-        MapGrid.tables = MapTables.PRESETS[n]
+        _ui.update { it.copy(bike = bike, preset = n, idleModel = idle) }
+        MapGrid.tables = bike.presets[n]
         runCatching {
             if (!chipFile().exists()) return
             val name = chipNameFile().takeIf { it.exists() }?.readText()?.trim().orEmpty().ifEmpty { "chip image" }
@@ -729,7 +753,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeChip() {
         runCatching { chipFile().delete(); chipNameFile().delete() }
-        val preset = MapTables.PRESETS[_ui.value.preset]
+        val preset = _ui.value.bike.presets[_ui.value.preset.coerceIn(0, _ui.value.bike.presets.size - 1)]
         useTables(preset)
         _ui.update { it.copy(notice = "Chip image removed. Back to the ${preset.label} grid.") }
     }
@@ -778,7 +802,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update {
             Ui(conn = Conn.CONNECTING, status = "Connecting", adapter = session.description,
                 adapterWarning = warning, viaBox = viaBox, wideband = it.wideband,
-                heat = it.heat, logs = it.logs, track = it.track, chip = it.chip, preset = it.preset,
+                heat = it.heat, logs = it.logs, track = it.track, chip = it.chip, preset = it.preset, bike = it.bike,
                 injMeans = it.injMeans, advMeans = it.advMeans, lam1Means = it.lam1Means, lam2Means = it.lam2Means, surface = it.surface,
                 compareFirst = it.compareFirst, compare = it.compare, throttle = it.throttle, idleModel = it.idleModel,
                 hasPhoneBaro = it.hasPhoneBaro, update = it.update)
@@ -792,6 +816,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(echo = session.echo, wakeCode = session.wakeCode?.hex()) }
                 runCatching { session.readPartNumber() }.onSuccess { pn ->
                     log("ECU part number: $pn")
+                    log("Bike: ${_ui.value.bike.label}. The ECU gives the same part number and wake-up bytes on every bike, so this is the setting, not something it reported")
                     _ui.update { it.copy(partNo = pn) }
                 }
                 runCatching { session.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
@@ -958,7 +983,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.14.0"
+    const val VERSION = "0.15.0"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"

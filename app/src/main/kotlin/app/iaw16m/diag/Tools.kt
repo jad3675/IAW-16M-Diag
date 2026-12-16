@@ -113,6 +113,16 @@ fun ThrottleScreen(ui: Ui, vm: DiagViewModel) {
                         color = DimC, fontSize = 12.sp,
                     )
                 }
+                if (!ui.bike.throttleSetup) {
+                    Section("Setting figures") {
+                        Text(
+                            "The baseline and idle figures this screen checks against are Ducati's, so they are not shown for the ${ui.bike.label}. " +
+                                "The reading above is still what the ECU sees: set the sensor to the figure in the workshop manual and check it here.",
+                            fontSize = 14.sp,
+                        )
+                    }
+                    return@Column
+                }
                 Section("1  Closed-throttle baseline") {
                     Text(
                         "Engine off, ignition on. Disconnect the throttle cable and the link rod to the vertical throttle body, then back " +
@@ -293,7 +303,7 @@ fun CompareScreen(c: CompareUi, onClose: () -> Unit) {
                         )
                     }
                     Text(
-                        "A cell counts only if each log has at least five samples in it. Injector time is the horizontal cylinder's.",
+                        "A cell counts only if each log has at least five samples in it. Injector time is that of the ${m16.core.Bike.current.injectorOf}.",
                         color = DimC, fontSize = 12.sp,
                     )
                 }
