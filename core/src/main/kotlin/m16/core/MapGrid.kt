@@ -87,6 +87,14 @@ class MapTables(
             tpsLookup = defaultLookup(),
         )
 
+        /** Fuel map breakpoints of an MV Agusta Brutale 910 R, from the one chip seen. Same throttle sensor table again. */
+        val PRESET_BRUTALE_910 = MapTables(
+            source = null, label = "Brutale 910",
+            rpmAxis = intArrayOf(900, 1200, 1800, 2500, 3000, 3500, 4000, 4500, 5000, 6000, 7000, 8000, 9500, 11000, 11750, 12500),
+            tpsAxisWords = intArrayOf(736, 941, 1023, 1309, 1718, 2250, 2863, 3681, 4908, 6544, 8589, 11452, 15133, 19632, 24540, 31698),
+            tpsLookup = defaultLookup(),
+        )
+
         /** The Ducati grids. Which grids are on offer depends on the bike: see [Bike.presets]. */
         val PRESETS = listOf(PRESET_916, PRESET_748, PRESET_996)
         val DEFAULT = PRESET_916

@@ -701,10 +701,9 @@ class EcuTest {
             assertEquals(codes, ActuatorTest.entries.map { it.code })
             assertTrue(ActuatorTest.entries.none { it.code == 0x8E || it.code == 0x8F })
 
-            // the F4's grid: sixteen rising breakpoints on each axis, to 13,800 rpm
-            val g = Bike.MV_750.presets.single()
-            assertEquals(13_800, g.rpmAxis.last())
-            for (axis in listOf(g.rpmAxis, g.tpsAxisWords)) {
+            // the MV grids: sixteen rising breakpoints on each axis, to 13,800 rpm on the 750 and 12,500 on the 910
+            assertEquals(listOf(13_800, 12_500), Bike.MV_750.presets.map { it.rpmAxis.last() })
+            for (g in Bike.MV_750.presets) for (axis in listOf(g.rpmAxis, g.tpsAxisWords)) {
                 assertEquals(16, axis.size); assertTrue(axis.toList().zipWithNext().all { (a, b) -> a < b })
             }
             assertEquals(3, Bike.DUCATI_TWIN.presets.size)

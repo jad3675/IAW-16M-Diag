@@ -7,11 +7,14 @@ package m16.core
  * mean: which injector a time belongs to, what a test fires, what a sensor is called, and where
  * the map breakpoints sit.
  *
- * The MV entry comes from reading one F4 750 race chip, not from a bike. In that chip the request
- * table has the Ducati layout slot for slot, engine speed is timed over the same half turn of the
- * crank and reaches the map through the same arithmetic, the throttle sensor table is the same
- * table, and the eight tests have the same codes. Not confirmed on a bike: which cylinders each
- * injector output and each coil serve, and the scale of the air pressure reading.
+ * The MV entry comes from reading two chips, an F4 750 race chip and a Brutale 910 R chip, not
+ * from a bike. In both the request table has the Ducati layout slot for slot, engine speed is
+ * timed over the same half turn of the crank and reaches the map through the same arithmetic,
+ * the throttle sensor table is the same table, and the eight tests have the same codes. The 910
+ * chip drives one output the 750 chip does not (most likely the engine brake valve), but adds no
+ * test and no fault bit for it, so there is nothing for a tester to show. Not confirmed on a
+ * bike: which cylinders each injector output and each coil serve, and the scale of the air
+ * pressure reading.
  */
 enum class Bike(
     val id: String,
@@ -29,9 +32,10 @@ enum class Bike(
         presets = listOf(MapTables.PRESET_916, MapTables.PRESET_748, MapTables.PRESET_996),
     ),
     MV_750(
-        "mv750", "MV Agusta 750", "F4 750 and Brutale 750, the fours with the 1.6M. Read from one chip, not yet tried on a bike",
+        // the id is from when only the 750 chip had been read; it stays so a saved choice still loads
+        "mv750", "MV Agusta four", "F4 750, Brutale 750 and 910, and the F4 1000s that have the 1.6M. Read from two chips, not yet tried on a bike",
         injectorOf = "injector output 1", throttleSetup = false,
-        presets = listOf(MapTables.PRESET_F4_750),
+        presets = listOf(MapTables.PRESET_F4_750, MapTables.PRESET_BRUTALE_910),
     );
 
     /** Title and description of a test on this bike, or null where the Ducati wording holds. */

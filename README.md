@@ -1,7 +1,7 @@
 # 16M Diag
 
 Android diagnostics and logging for the Weber-Marelli IAW 1.6M ECU as fitted to Ducati
-(748, 916, 996 Biposto and relatives), with first, untried support for the MV Agusta 750 fours. Plug a K-line cable into the phone and the bike and it reads
+(748, 916, 996 Biposto and relatives), with first, untried support for the MV Agusta fours that use it. Plug a K-line cable into the phone and the bike and it reads
 live data, reads and clears faults, runs the actuator tests, records rides to CSV, and shows where
 on the fuel map the engine actually spends its time. A small box of your own making can take the
 cable's place and add a wideband: see [Daughter box](#daughter-box).
@@ -109,31 +109,34 @@ cylinder is not yet known.
 
 The patch scripts are not in this repository, and neither are chip images.
 
-### Other bikes: MV Agusta 750
+### Other bikes: MV Agusta fours
 
-The 1.6M also ran the MV Agusta fours of the time (F4 750, Brutale 750). The app has a **Bike**
-choice next to the Cable and Box buttons, shown while disconnected. It has to be a choice: the one
-MV chip read so far gives the same wake-up bytes and the same part number as a 916, so nothing on
-the wire says which engine the ECU is on. A new install is a Ducati twin, and for a Ducati nothing
-changes.
+The 1.6M also ran the MV Agusta fours of the time: the F4 750, the Brutale 750 and 910, and the
+first F4 1000s (later ones have a different ECU, which this app cannot talk to). The app has a
+**Bike** choice under the Cable and Box buttons, shown while disconnected. It has to be a choice:
+both MV chips read so far give the same wake-up bytes and the same part number as a 916, so
+nothing on the wire says which engine the ECU is on. A new install is a Ducati twin, and for a
+Ducati nothing changes.
 
-What the MV setting is built on is a reading of one F4 750 race chip, run in an emulator, not a
-bike:
+What the MV setting is built on is a reading of two chips, an F4 750 race chip and a Brutale 910 R
+chip, run in an emulator, not a bike:
 
 - The request table has the Ducati layout slot for slot, and the ECU answers the same handshake
   and the same requests at the same speed. Nothing different is sent to an MV.
 - Engine speed is timed over the same half turn of the crank and reaches the map through the same
-  arithmetic, and the chip's rpm breakpoints come out as a believable F4 axis (900 to 13,800), so
-  rpm is scaled as on a Ducati. Injector time, advance, battery and the throttle sensor table are
-  the same too.
+  arithmetic, and the chips' rpm breakpoints come out as believable axes (900 to 13,800 on the
+  750, 900 to 12,500 on the 910), so rpm is scaled as on a Ducati. Injector time, advance, battery
+  and the throttle sensor table are the same too.
 - The eight actuator tests have the same codes. The setting renames them: the ECU has two injector
   outputs and two coil outputs, and on a four each serves more than one cylinder.
-- The map grid is the F4 750's. Loading an MV chip image gives its breakpoints; its fuel and spark
-  values are not read yet.
+- The 910 chip drives one output the 750 chip does not, most likely the engine brake valve. It has
+  no test and no fault bit of its own, so the app has nothing to show for it.
+- There is a map grid for each of the two. Loading an MV chip image gives its breakpoints; its
+  fuel and spark values are not read yet.
 
 Not known until someone tries it on a bike: which cylinders each injector and coil output serves,
-whether the air pressure reading uses the Ducati scale (the MV chip passes the raw sensor reading
-through and never flags it as faulty), and anything about models other than the F4 750. The
+whether the air pressure reading uses the Ducati scale (the MV chips pass the raw sensor reading
+through and never flag it as faulty), and the F4 1000, of which no chip has been read. The
 throttle setup screen shows the reading but not the Ducati setting figures. Chip extensions and
 the web viewer are Ducati-only for now. If you try it on an MV, a shared log and the Log tab's text
 are what would settle these.
