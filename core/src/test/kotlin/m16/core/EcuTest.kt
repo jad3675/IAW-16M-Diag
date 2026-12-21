@@ -690,6 +690,7 @@ class EcuTest {
             val raw = mapOf(Var.CUR_SENSOR_ERR to 0x02, Var.CUR_OUTPUT_ERR to 0x02)
             assertEquals(listOf("Barometric pressure sensor", "Ignition coil 1"), Faults.report(raw).current.map { it.name })
             assertEquals("Horizontal injector", ActuatorTest.INJECTOR_HORIZ.title)
+            assertEquals(listOf("Horizontal coil", "Vertical coil"), listOf(ActuatorTest.COIL_1.title, ActuatorTest.COIL_2.title))
             val codes = ActuatorTest.entries.map { it.code }
 
             Bike.current = Bike.MV_750
@@ -697,6 +698,7 @@ class EcuTest {
             assertEquals("Injectors, output 1", ActuatorTest.INJECTOR_HORIZ.title)
             assertEquals("Injectors, output 2", ActuatorTest.INJECTOR_VERT.title)
             assertTrue(ActuatorTest.COIL_1.what.contains("pair of cylinders"))
+            assertEquals("Ignition coil 1", ActuatorTest.COIL_1.title)              // on a four nobody knows which pair
             assertEquals("Fuel pump", ActuatorTest.FUEL_PUMP.title)                 // where nothing differs, the same words
             assertEquals(codes, ActuatorTest.entries.map { it.code })
             assertTrue(ActuatorTest.entries.none { it.code == 0x8E || it.code == 0x8F })
@@ -736,6 +738,7 @@ class EcuTest {
             assertTrue(ActuatorTest.entries.none { it.code == 0x84 || it.code == 0x8E || it.code == 0x8F })   // purge valve, and the resets
             assertEquals(ActuatorTest.entries.size, ActuatorTest.entries.map { it.code }.toSet().size)
             assertEquals("Horizontal injector", ActuatorTest.INJECTOR_HORIZ.title)                           // still a Ducati twin
+            assertEquals("Horizontal coil", ActuatorTest.COIL_1.title)                                       // and 81h is its front coil
 
             // a 1.5M with a stored fault: clearing it has to go out as 83h, and does clear it
             val sim = SimEcu(lineEcho = true, testTimeScale = 0.01); sim.is15M = true

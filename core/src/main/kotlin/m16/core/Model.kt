@@ -299,8 +299,10 @@ object Faults {
 enum class ActuatorTest(private val code16M: Int, private val twinTitle: String, private val twinWhat: String, val timeoutMs: Long) {
     FUEL_PUMP(0x80, "Fuel pump", "Runs the fuel pump for about 30 seconds.", 40_000),
     INJECTOR_HORIZ(0x81, "Horizontal injector", "Pulses the horizontal cylinder injector. It will squirt whatever pressure is left in the rail.", 20_000),
-    COIL_1(0x82, "Ignition coil 1", "Fires coil 1 a few times. Keep hands and fuel vapour away from the plugs and leads.", 20_000),
-    COIL_2(0x83, "Ignition coil 2", "Fires coil 2 a few times. Keep hands and fuel vapour away from the plugs and leads.", 20_000),
+    // Which cylinder each coil test fires is from the ScanM16 author's table, where 82h is the front
+    // (horizontal) cylinder's coil and 83h the rear (vertical) one. It could not be told from the chip.
+    COIL_1(0x82, "Horizontal coil", "Fires the horizontal cylinder's coil a few times. Keep hands and fuel vapour away from the plugs and leads.", 20_000),
+    COIL_2(0x83, "Vertical coil", "Fires the vertical cylinder's coil a few times. Keep hands and fuel vapour away from the plugs and leads.", 20_000),
     TACH(0x86, "Tachometer", "Drives the tach output at 125 Hz for about 2 seconds. The fuel pump relay runs with it.", 10_000),
     INJECTOR_VERT(0x87, "Vertical injector", "Pulses the vertical cylinder injector. It will squirt whatever pressure is left in the rail.", 20_000),
     CLEAR_ERRORS(0x84, "Clear stored faults", "Erases the faults stored in the ECU's EEPROM.", 10_000);
