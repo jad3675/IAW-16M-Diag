@@ -1,7 +1,7 @@
 # Other ECUs and bikes
 
 16M Diag is built and tested on the 1.6M Ducatis. Two other setups are in the app for anyone who
-wants to try them, chosen on the **Settings** tab under ECU while disconnected. Neither has been
+wants to try them, chosen in **Settings** (the gear by the connect buttons) under ECU while disconnected. Neither has been
 tried on a bike from this app. A new install is set to the 1.6M Ducati, and for one nothing here
 applies.
 
@@ -47,8 +47,8 @@ The 1.5M ran the two-valve Ducatis of the same years (750 and 900 SS i.e. and re
 up and answers reading requests the way a 1.6M does, but six of its eight actuator test codes are
 different: the coils, clear faults and the tachometer each sit one lower, and the horizontal
 injector moves to 86h. A 1.6M code sent to a 1.5M therefore runs some other test; 84h, which
-clears faults on a 1.6M, opens the canister purge valve on a 1.5M. Choosing **Ducati 1.5M** on the
-Settings tab makes the app send the 1.5M codes. This is the one setting that changes what is sent.
+clears faults on a 1.6M, opens the canister purge valve on a 1.5M. Choosing **Ducati 1.5M** in
+Settings makes the app send the 1.5M codes. This is the one setting that changes what is sent.
 
 The code table is from the author of ScanM16 and ScanM5x, who has run the 1.5M codes on an ECU.
 Nothing about the 1.5M has been read from a chip or tried from this app, so: readings are scaled

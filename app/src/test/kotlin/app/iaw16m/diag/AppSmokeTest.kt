@@ -3,6 +3,7 @@ package app.iaw16m.diag
 import android.app.Application
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -186,7 +187,7 @@ class AppSmokeTest {
         compose.onNodeWithText("Demo").assertDoesNotExist()
         connectSimulated(vm)
         compose.waitForIdle()
-        for (tab in listOf("Record", "Tests", "Log", "Settings", "Live")) {
+        for (tab in listOf("Record", "Tests", "Log", "Live")) {
             compose.onAllNodesWithText(tab, substring = true)[0].performClick()
             compose.waitForIdle()
         }
@@ -303,9 +304,12 @@ class AppSmokeTest {
             assertEquals("916", m16.core.MapGrid.tables.label)
             compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
             compose.onNodeWithText("MV Agusta").assertDoesNotExist()        // not on the connect screen
-            compose.onAllNodesWithText("Settings", substring = true)[0].performClick()
+            compose.onNodeWithContentDescription("Settings").performClick()
             compose.waitForIdle()
             compose.onNodeWithText("MV Agusta").performClick()
+            compose.onNodeWithText("Close").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Set up for MV Agusta. Change it in Settings.").assertExists()
             compose.waitForIdle()
             assertEquals(m16.core.Bike.MV_750, vm.ui.value.bike)
             assertEquals("F4 750", m16.core.MapGrid.tables.label)
@@ -334,7 +338,7 @@ class AppSmokeTest {
         prefs.edit().clear().commit()
         val vm = DiagViewModel(app)
         compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
-        compose.onAllNodesWithText("Settings", substring = true)[0].performClick()
+        compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Check for updates").assertExists()
 
         vm.answerCheck(DiagViewModel.Fetched.Ok("""{"tag_name":"v${BuildInfo.VERSION}"}"""), now = 1_000L)

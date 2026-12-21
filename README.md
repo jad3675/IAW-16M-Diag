@@ -111,7 +111,7 @@ The patch scripts are not in this repository, and neither are chip images.
 
 ### Other ECUs and bikes
 
-The Settings tab has an ECU choice for the MV Agusta fours that use the 1.6M and for the 1.5M of
+Settings (the gear by the connect buttons) has an ECU choice for the MV Agusta fours that use the 1.6M and for the 1.5M of
 the two-valve Ducatis. Both are untried on a bike and are off unless chosen. What each rests on,
 and what is not known about it, is in [OTHER_ECUS.md](OTHER_ECUS.md).
 
@@ -306,7 +306,7 @@ the fuel pump to prime again when a test ends.
 
 Once a day, when it is opened, the app asks GitHub whether a later release exists, and says so in a
 line under the connection bar if there is one. "Get" opens the release page in the browser; the
-app does not download or install anything itself. "Skip" silences that version. To ask straight away, use "Check for updates" on the Settings tab; that reports a skipped version too, since tapping it is asking. The request
+app does not download or install anything itself. "Skip" silences that version. To ask straight away, use "Check for updates" in Settings (the gear by the connect buttons); that reports a skipped version too, since tapping it is asking. The request
 carries nothing about the phone, the bike or the logs, and with no network the app simply does not
 ask.
 

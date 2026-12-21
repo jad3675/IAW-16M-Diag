@@ -8,6 +8,7 @@ import android.view.PixelCopy
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.activity.compose.setContent
@@ -93,7 +94,10 @@ class ScreenshotTest {
         shot("trace_injector")
         compose.onNodeWithText("Close").performClick()
         compose.waitForIdle()
-        tab("Settings"); shot("settings")
+        compose.onNodeWithContentDescription("Settings").performClick()
+        compose.waitForIdle(); shot("settings")
+        compose.onNodeWithText("Close").performClick()
+        compose.waitForIdle()
         tab("Record"); shot("record")
         compose.runOnUiThread { vm.showSurface(true) }
         shot("surface")

@@ -14,8 +14,8 @@ android {
         applicationId = "app.iaw16m.diag"
         minSdk = 26
         targetSdk = 35
-        versionCode = 36
-        versionName = "0.17.0"
+        versionCode = 37
+        versionName = "0.17.1"
     }
     // Signing details live in keystore.properties, which is git-ignored. Without that file the
     // build falls back to the standard Android debug key.

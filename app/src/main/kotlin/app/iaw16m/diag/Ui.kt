@@ -13,8 +13,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -39,6 +41,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -110,6 +113,7 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
     val ui by vm.ui.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var openTrace by rememberSaveable { mutableStateOf<String?>(null) }
+    var settings by rememberSaveable { mutableStateOf(false) }
     MaterialTheme(colorScheme = colors) {
         Scaffold(
             bottomBar = {
@@ -121,7 +125,6 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
                         (if (faultCount > 0) "Faults ($faultCount)" else "Faults") to Icons.Filled.Warning,
                         "Tests" to Icons.Filled.Build,
                         "Log" to Icons.Filled.List,
-                        "Settings" to Icons.Filled.Settings,
                     )
                     items.forEachIndexed { i, (label, icon) ->
                         NavigationBarItem(
@@ -135,7 +138,7 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
             },
         ) { pad ->
             Column(Modifier.fillMaxSize().padding(pad)) {
-                ConnectionBar(ui, vm, onConnectBox)
+                ConnectionBar(ui, vm, onConnectBox) { settings = true }
                 ui.update?.let { UpdateBar(it, vm::skipUpdate) }
                 Box(Modifier.fillMaxSize()) {
                     when (tab) {
@@ -143,8 +146,7 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
                         1 -> RecordScreen(ui, vm, onRecord, onShareFile, onLoadChip)
                         2 -> FaultScreen(ui, vm)
                         3 -> TestScreen(ui, vm)
-                        4 -> LogScreen(ui, vm, onShareLog)
-                        else -> SettingsScreen(ui, vm)
+                        else -> LogScreen(ui, vm, onShareLog)
                     }
                 }
             }
@@ -154,6 +156,7 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
         if (ui.surface) SurfaceScreen(ui) { vm.showSurface(false) }
         ui.compare?.let { CompareScreen(it, vm::closeCompare) }
         if (ui.throttle) ThrottleScreen(ui, vm)
+        if (settings) SettingsScreen(ui, vm) { settings = false }
         openTrace?.let { name -> Trace.entries.firstOrNull { it.name == name } }?.let { TraceScreen(it, vm.history) { openTrace = null } }
     }
 }
@@ -197,7 +200,7 @@ private fun UpdateBar(version: String, onSkip: () -> Unit) {
 }
 
 @Composable
-private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit) {
+private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit, onSettings: () -> Unit) {
     Surface(color = Panel, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -211,13 +214,15 @@ private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit) {
                 Text(ui.status, Modifier.weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (ui.conn == Conn.DISCONNECTED) {
                     Button(onClick = vm::connectUsb) { Text("Cable") }
                     Button(onClick = onConnectBox) { Text("Box") }
                 } else {
                     OutlinedButton(onClick = vm::disconnect) { Text(if (ui.conn == Conn.CONNECTING) "Cancel" else "Disconnect") }
                 }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Dim) }
             }
             // Anything but the 1.6M Ducati is a choice made in Settings; say so here, where it matters.
             if (ui.bike != m16.core.Bike.DUCATI_TWIN) {
@@ -797,10 +802,18 @@ private fun LogScreen(ui: Ui, vm: DiagViewModel, onShare: () -> Unit) {
 
 /**
  * The things that are set once and left: which ECU the app is talking to, and the app's own
- * version and updates. The Log tab keeps what describes the connection.
+ * version and updates. Opened from the gear in the connection bar; the Log tab keeps what
+ * describes the connection.
  */
 @Composable
-private fun SettingsScreen(ui: Ui, vm: DiagViewModel) {
+private fun SettingsScreen(ui: Ui, vm: DiagViewModel, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Settings", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Medium)
+        TextButton(onClick = onClose) { Text("Close") }
+    }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -854,6 +867,8 @@ private fun SettingsScreen(ui: Ui, vm: DiagViewModel) {
                 }
             }
         }
+    }
+    }
     }
 }
 
