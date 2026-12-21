@@ -303,13 +303,15 @@ class AppSmokeTest {
             assertEquals(m16.core.Bike.DUCATI_TWIN, vm.ui.value.bike)
             assertEquals("916", m16.core.MapGrid.tables.label)
             compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
-            compose.onNodeWithText("MV Agusta").assertDoesNotExist()        // not on the connect screen
-            compose.onNodeWithContentDescription("Settings").performClick()
+            compose.onNodeWithText("Ducati 1.6M").assertExists()            // the connect screen says what it is set up for
+            compose.onNodeWithText("MV Agusta").assertDoesNotExist()        // and offers nothing else there
+            compose.onNodeWithText("Ducati 1.6M").performClick()            // tapping it opens Settings, like the gear
             compose.waitForIdle()
             compose.onNodeWithText("MV Agusta").performClick()
             compose.onNodeWithText("Close").performClick()
             compose.waitForIdle()
-            compose.onNodeWithText("Set up for MV Agusta. Change it in Settings.").assertExists()
+            compose.onNodeWithText("MV Agusta").assertExists()
+            compose.onNodeWithText("Ducati 1.6M").assertDoesNotExist()
             compose.waitForIdle()
             assertEquals(m16.core.Bike.MV_750, vm.ui.value.bike)
             assertEquals("F4 750", m16.core.MapGrid.tables.label)

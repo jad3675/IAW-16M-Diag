@@ -222,12 +222,14 @@ private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit, o
                     OutlinedButton(onClick = vm::disconnect) { Text(if (ui.conn == Conn.CONNECTING) "Cancel" else "Disconnect") }
                 }
                 Spacer(Modifier.weight(1f))
+                // Which ECU the app is set up for, always in view before Cable or Box is pressed. Amber
+                // when it is not the 1.6M Ducati the app is built for. Tapping it opens Settings, as the gear does.
+                Text(
+                    ui.bike.label, fontSize = 13.sp, maxLines = 1,
+                    color = if (ui.bike == m16.core.Bike.DUCATI_TWIN) Dim else Amber,
+                    modifier = Modifier.clickable(onClickLabel = "Change the ECU in Settings", onClick = onSettings),
+                )
                 IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, contentDescription = "Settings", tint = Dim) }
-            }
-            // Anything but the 1.6M Ducati is a choice made in Settings; say so here, where it matters.
-            if (ui.bike != m16.core.Bike.DUCATI_TWIN) {
-                Spacer(Modifier.height(6.dp))
-                Text("Set up for ${ui.bike.label}. Change it in Settings.", color = Amber, fontSize = 12.sp)
             }
             ui.adapterWarning?.let {
                 if (ui.conn != Conn.DISCONNECTED) {
