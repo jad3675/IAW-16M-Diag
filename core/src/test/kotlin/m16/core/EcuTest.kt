@@ -719,6 +719,45 @@ class EcuTest {
         }
     }
 
+    @Test fun a15MIsSentItsOwnTestCodes() {
+        try {
+            val sixteen = ActuatorTest.entries.associateWith { it.code }
+            assertEquals(0x84, sixteen[ActuatorTest.CLEAR_ERRORS]); assertEquals(0x86, sixteen[ActuatorTest.TACH])
+
+            Bike.current = Bike.DUCATI_15M
+            assertEquals(
+                mapOf(
+                    ActuatorTest.FUEL_PUMP to 0x80, ActuatorTest.COIL_1 to 0x81, ActuatorTest.COIL_2 to 0x82,
+                    ActuatorTest.CLEAR_ERRORS to 0x83, ActuatorTest.TACH to 0x85,
+                    ActuatorTest.INJECTOR_HORIZ to 0x86, ActuatorTest.INJECTOR_VERT to 0x87,
+                ),
+                ActuatorTest.entries.associateWith { it.code },
+            )
+            assertTrue(ActuatorTest.entries.none { it.code == 0x84 || it.code == 0x8E || it.code == 0x8F })   // purge valve, and the resets
+            assertEquals(ActuatorTest.entries.size, ActuatorTest.entries.map { it.code }.toSet().size)
+            assertEquals("Horizontal injector", ActuatorTest.INJECTOR_HORIZ.title)                           // still a Ducati twin
+
+            // a 1.5M with a stored fault: clearing it has to go out as 83h, and does clear it
+            val sim = SimEcu(lineEcho = true, testTimeScale = 0.01); sim.is15M = true
+            sim.powerOn()
+            Thread.sleep(500)
+            val ecu = Ecu16M(sim)
+            ecu.connect(3_000, {})
+            assertEquals(1, ecu.readFaults().stored.size)
+            assertEquals(TestOutcome.PASSED, ecu.runTest(ActuatorTest.CLEAR_ERRORS, {}, { false }))
+            assertTrue(ecu.readFaults().stored.isEmpty())
+            assertEquals(TestOutcome.PASSED, ecu.runTest(ActuatorTest.TACH, {}, { false }))
+            assertEquals(TestOutcome.PASSED, ecu.runTest(ActuatorTest.INJECTOR_HORIZ, {}, { false }))
+            assertEquals(listOf(0x83, 0x85, 0x86), sim.testsStarted.toList())
+
+            // the same ECU spoken to as a 1.6M would get 84h, which is not clear faults there
+            Bike.current = Bike.DUCATI_TWIN
+            assertEquals(sixteen, ActuatorTest.entries.associateWith { it.code })
+        } finally {
+            Bike.current = Bike.DUCATI_TWIN
+        }
+    }
+
     @Test fun theVerticalInjectorIsPolledOnlyFromAChipThatReportsIt() {
         // a stock chip: no request returns the vertical injector, so it stays blank
         val stock = SimEcu(lineEcho = true); stock.engineRunning = true; stock.powerOn()

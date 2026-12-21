@@ -196,7 +196,22 @@ class SimEcu(
         } and 0xFF
     }
 
-    private fun testDurationMs(code: Int): Long = (when (code) {
+    /**
+     * Makes this a 1.5M: the same handshake and readings, but the test codes of the 1.5M, so 81h
+     * and 82h are the coils, 83h clears the faults, 84h is the purge valve, 85h the tach and 86h
+     * the horizontal injector.
+     */
+    @Volatile var is15M = false
+    /** Every test code this ECU has been asked to start, in order. */
+    val testsStarted = java.util.concurrent.CopyOnWriteArrayList<Int>()
+
+    /** The 1.6M test that does what [code] does on this ECU, or 0 for one the 1.6M has no like of. */
+    private fun as16M(code: Int): Int = if (!is15M) code else when (code) {
+        0x81 -> 0x82; 0x82 -> 0x83; 0x83 -> 0x84; 0x84 -> 0; 0x85 -> 0x86; 0x86 -> 0x81
+        else -> code
+    }
+
+    private fun testDurationMs(code: Int): Long = (when (as16M(code)) {
         0x80 -> 30_700
         0x81, 0x87 -> 5_000
         0x82, 0x83 -> 5_000
@@ -245,7 +260,7 @@ class SimEcu(
     private fun tick() {
         if (streaming) streamTick()
         if (testStarted && testCode != 0 && now() >= testEndsAt) {
-            if (testCode == 0x84 && !testCancelled) {
+            if (as16M(testCode) == 0x84 && !testCancelled) {
                 savedSensorErr = 0; savedOutputErr = 0; savedSensorSign = 0
             }
             testCode = 0
@@ -299,6 +314,7 @@ class SimEcu(
             if (testCode == 0 && b in 0x80..0x87) {
                 ecuSend(b)
                 testCode = b
+                testsStarted += b
                 testEndsAt = now() + ms(testDurationMs(b))
                 return
             }

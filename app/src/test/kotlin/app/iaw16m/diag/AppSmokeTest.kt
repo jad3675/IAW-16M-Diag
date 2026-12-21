@@ -302,7 +302,7 @@ class AppSmokeTest {
             assertEquals(m16.core.Bike.DUCATI_TWIN, vm.ui.value.bike)
             assertEquals("916", m16.core.MapGrid.tables.label)
             compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
-            compose.onNodeWithText("MV Agusta four").performClick()
+            compose.onNodeWithText("MV Agusta").performClick()
             compose.waitForIdle()
             assertEquals(m16.core.Bike.MV_750, vm.ui.value.bike)
             assertEquals("F4 750", m16.core.MapGrid.tables.label)

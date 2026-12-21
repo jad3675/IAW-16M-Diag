@@ -17,6 +17,11 @@ package m16.core
  * a tester to show. Not confirmed on a
  * bike: which cylinders each injector output and each coil serve, and the scale of the air
  * pressure reading.
+ *
+ * The 1.5M entry (Ducati 750 and 900 SS i.e. and relatives) is the one place where what is sent
+ * differs: the handshake and the reading requests are the 1.6M's, but six of the eight test
+ * codes are different, see [testCode]. That table is from the author of ScanM16, who has run the
+ * 1.5M codes on an ECU; nothing about the 1.5M has been read from a chip here.
  */
 enum class Bike(
     val id: String,
@@ -29,19 +34,44 @@ enum class Bike(
     val presets: List<MapTables>,
 ) {
     DUCATI_TWIN(
-        "ducati", "Ducati twin", "748, 916, 996, ST4 and the other Ducatis with the 1.6M",
+        "ducati", "Ducati 1.6M", "748, 916, 996, ST4 and the other Ducatis with the 1.6M",
         injectorOf = "horizontal cylinder", throttleSetup = true,
         presets = listOf(MapTables.PRESET_916, MapTables.PRESET_748, MapTables.PRESET_996),
     ),
     MV_750(
         // the id is from when only the 750 chip had been read; it stays so a saved choice still loads
-        "mv750", "MV Agusta four", "F4 750, Brutale 750 and 910, and the F4 1000s that have the 1.6M. Read from two chips, not yet tried on a bike",
+        "mv750", "MV Agusta", "the fours with the 1.6M: F4 750, Brutale 750 and 910, and the first F4 1000s. Read from two chips, not yet tried on a bike",
         injectorOf = "injector output 1", throttleSetup = false,
         presets = listOf(MapTables.PRESET_F4_750, MapTables.PRESET_BRUTALE_910),
+    ),
+    DUCATI_15M(
+        "ducati15m", "Ducati 1.5M", "750 and 900 SS i.e. and the other Ducatis with the 1.5M. Test codes from ScanM16's author; no 1.5M chip has been read, " +
+            "so the map grid is a 1.6M one and the cells it shows are not this bike's",
+        injectorOf = "horizontal cylinder", throttleSetup = false,
+        presets = listOf(MapTables.PRESET_916),
     );
 
+    /**
+     * The code that starts a test on this ECU, or null where it is the 1.6M's. On the 1.5M the
+     * coils, clear faults and tachometer each sit one lower and the horizontal injector moves to
+     * 86h, so a 1.6M code sent to a 1.5M runs a different test: 84h, which clears faults on a
+     * 1.6M, opens the canister purge valve on a 1.5M.
+     */
+    fun testCode(test: ActuatorTest): Int? = if (this != DUCATI_15M) null else when (test) {
+        ActuatorTest.FUEL_PUMP -> 0x80
+        ActuatorTest.COIL_1 -> 0x81
+        ActuatorTest.COIL_2 -> 0x82
+        ActuatorTest.CLEAR_ERRORS -> 0x83
+        ActuatorTest.TACH -> 0x85
+        ActuatorTest.INJECTOR_HORIZ -> 0x86
+        ActuatorTest.INJECTOR_VERT -> 0x87
+    }
+
     /** Title and description of a test on this bike, or null where the Ducati wording holds. */
-    fun testText(test: ActuatorTest): Pair<String, String>? = if (this != MV_750) null else when (test) {
+    fun testText(test: ActuatorTest): Pair<String, String>? = if (this == DUCATI_15M) {
+        // the 1.6M's tach test is described from its code; nothing is known of the 1.5M's beyond that it runs
+        if (test == ActuatorTest.TACH) "Tachometer" to "Drives the tach output for a moment." else null
+    } else if (this != MV_750) null else when (test) {
         ActuatorTest.INJECTOR_HORIZ -> "Injectors, output 1" to
             "Pulses the ECU's first injector output. On a four each output feeds more than one cylinder; which ones is not confirmed. " +
             "They will squirt whatever pressure is left in the rail."

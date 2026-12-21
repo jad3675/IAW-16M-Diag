@@ -1,7 +1,7 @@
 # 16M Diag
 
 Android diagnostics and logging for the Weber-Marelli IAW 1.6M ECU as fitted to Ducati
-(748, 916, 996 Biposto and relatives), with first, untried support for the MV Agusta fours that use it. Plug a K-line cable into the phone and the bike and it reads
+(748, 916, 996 Biposto and relatives), with first, untried support for the MV Agusta fours that use it and for the 1.5M of the two-valve Ducatis. Plug a K-line cable into the phone and the bike and it reads
 live data, reads and clears faults, runs the actuator tests, records rides to CSV, and shows where
 on the fuel map the engine actually spends its time. A small box of your own making can take the
 cable's place and add a wideband: see [Daughter box](#daughter-box).
@@ -115,7 +115,7 @@ The 1.6M also ran the MV Agusta fours of the time: the F4 750, the Brutale 750 a
 first F4 1000s (later ones have a different ECU, which this app cannot talk to). The app has a
 **Bike** choice under the Cable and Box buttons, shown while disconnected. It has to be a choice:
 both MV chips read so far give the same wake-up bytes and the same part number as a 916, so
-nothing on the wire says which engine the ECU is on. A new install is a Ducati twin, and for a
+nothing on the wire says which engine the ECU is on. A new install is a 1.6M Ducati, and for a
 Ducati nothing changes.
 
 What the MV setting is built on is a reading of two chips, an F4 750 race chip and a Brutale 910 R
@@ -145,6 +145,22 @@ through and never flag it as faulty), and the F4 1000, of which no chip has been
 throttle setup screen shows the reading but not the Ducati setting figures. Chip extensions and
 the web viewer are Ducati-only for now. If you try it on an MV, a shared log and the Log tab's text
 are what would settle these.
+
+### Other ECUs: the 1.5M
+
+The 1.5M ran the two-valve Ducatis of the same years (750 and 900 SS i.e. and relatives). It wakes
+up and answers reading requests the way a 1.6M does, but six of its eight actuator test codes are
+different: the coils, clear faults and the tachometer each sit one lower, and the horizontal
+injector moves to 86h. A 1.6M code sent to a 1.5M therefore runs some other test; 84h, which
+clears faults on a 1.6M, opens the canister purge valve on a 1.5M. Choosing **Ducati 1.5M** in the
+Bike row makes the app send the 1.5M codes. This is the one setting that changes what is sent.
+
+The code table is from the author of ScanM16 and ScanM5x, who has run the 1.5M codes on an ECU.
+Nothing about the 1.5M has been read from a chip or tried from this app, so: readings are scaled
+as on a 1.6M and may be off, the map grid on offer is a 1.6M one and its cells are not the bike's,
+the throttle setup figures are hidden, and the 1.5M's software mixture trim (it has no screw) is
+not read or set. Through the daughter box the tachometer test is refused, because the box only
+passes the 1.6M's test codes.
 
 ### Logging
 

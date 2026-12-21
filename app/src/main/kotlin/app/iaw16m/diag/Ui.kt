@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -217,7 +218,10 @@ private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit) {
             }
             if (ui.conn == Conn.DISCONNECTED) {
                 // The ECU gives nothing away about the engine it is on, so the rider says.
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text("Bike", color = Dim, fontSize = 13.sp)
                     m16.core.Bike.entries.forEach { b ->
                         FilterChip(selected = ui.bike == b, onClick = { vm.setBike(b) }, label = { Text(b.label, fontSize = 12.sp) })

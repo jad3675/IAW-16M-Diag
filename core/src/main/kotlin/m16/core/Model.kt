@@ -291,8 +291,12 @@ object Faults {
     )
 }
 
-/** Actuator tests. Only the codes the firmware actually implements (the MV chip seen has the same eight); 8Eh and 8Fh reset the ECU and are never sent. */
-enum class ActuatorTest(val code: Int, private val twinTitle: String, private val twinWhat: String, val timeoutMs: Long) {
+/**
+ * Actuator tests. Only the codes the 1.6M firmware actually implements (the MV chips seen have the
+ * same eight); 8Eh and 8Fh reset the 1.6M and are never sent to anything. The codes in this table
+ * are the 1.6M's: [code] is what is sent, and on a 1.5M it is a different number.
+ */
+enum class ActuatorTest(private val code16M: Int, private val twinTitle: String, private val twinWhat: String, val timeoutMs: Long) {
     FUEL_PUMP(0x80, "Fuel pump", "Runs the fuel pump for about 30 seconds.", 40_000),
     INJECTOR_HORIZ(0x81, "Horizontal injector", "Pulses the horizontal cylinder injector. It will squirt whatever pressure is left in the rail.", 20_000),
     COIL_1(0x82, "Ignition coil 1", "Fires coil 1 a few times. Keep hands and fuel vapour away from the plugs and leads.", 20_000),
@@ -301,7 +305,10 @@ enum class ActuatorTest(val code: Int, private val twinTitle: String, private va
     INJECTOR_VERT(0x87, "Vertical injector", "Pulses the vertical cylinder injector. It will squirt whatever pressure is left in the rail.", 20_000),
     CLEAR_ERRORS(0x84, "Clear stored faults", "Erases the faults stored in the ECU's EEPROM.", 10_000);
 
-    /** What the test is called and what it does on the bike in use. The codes are the same on all of them. */
+    /** The byte that starts this test on the ECU in use. */
+    val code: Int get() = Bike.current.testCode(this) ?: code16M
+
+    /** What the test is called and what it does on the bike in use. */
     val title: String get() = Bike.current.testText(this)?.first ?: twinTitle
     val what: String get() = Bike.current.testText(this)?.second ?: twinWhat
 }
