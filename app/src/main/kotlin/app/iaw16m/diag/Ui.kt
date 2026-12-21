@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -120,13 +121,14 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
                         (if (faultCount > 0) "Faults ($faultCount)" else "Faults") to Icons.Filled.Warning,
                         "Tests" to Icons.Filled.Build,
                         "Log" to Icons.Filled.List,
+                        "Settings" to Icons.Filled.Settings,
                     )
                     items.forEachIndexed { i, (label, icon) ->
                         NavigationBarItem(
                             selected = tab == i,
                             onClick = { tab = i },
                             icon = { Icon(icon, contentDescription = null) },
-                            label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                            label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false) },
                         )
                     }
                 }
@@ -141,7 +143,8 @@ fun App(vm: DiagViewModel, onShareLog: () -> Unit, onRecord: () -> Unit, onShare
                         1 -> RecordScreen(ui, vm, onRecord, onShareFile, onLoadChip)
                         2 -> FaultScreen(ui, vm)
                         3 -> TestScreen(ui, vm)
-                        else -> LogScreen(ui, vm, onShareLog)
+                        4 -> LogScreen(ui, vm, onShareLog)
+                        else -> SettingsScreen(ui, vm)
                     }
                 }
             }
@@ -216,20 +219,10 @@ private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit) {
                     OutlinedButton(onClick = vm::disconnect) { Text(if (ui.conn == Conn.CONNECTING) "Cancel" else "Disconnect") }
                 }
             }
-            if (ui.conn == Conn.DISCONNECTED) {
-                // The ECU gives nothing away about the engine it is on, so the rider says.
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Bike", color = Dim, fontSize = 13.sp)
-                    m16.core.Bike.entries.forEach { b ->
-                        FilterChip(selected = ui.bike == b, onClick = { vm.setBike(b) }, label = { Text(b.label, fontSize = 12.sp) })
-                    }
-                }
-            }
+            // Anything but the 1.6M Ducati is a choice made in Settings; say so here, where it matters.
             if (ui.bike != m16.core.Bike.DUCATI_TWIN) {
-                Text("${ui.bike.label}: ${ui.bike.detail}.", color = Dim, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                Text("Set up for ${ui.bike.label}. Change it in Settings.", color = Amber, fontSize = 12.sp)
             }
             ui.adapterWarning?.let {
                 if (ui.conn != Conn.DISCONNECTED) {
@@ -788,6 +781,51 @@ private fun LogScreen(ui: Ui, vm: DiagViewModel, onShare: () -> Unit) {
                 Info("Wake-up code", ui.wakeCode ?: "not seen")
                 Info("Line echo", when (ui.echo) { true -> "yes (single-wire K-line)"; false -> "no"; null -> "unknown" })
                 Info("App version", BuildInfo.VERSION)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = onShare) { Text("Share log") }
+            OutlinedButton(onClick = { vm.clearLog(); lines = emptyList() }) { Text("Clear") }
+        }
+        Spacer(Modifier.height(8.dp))
+        LazyColumn(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Color(0xFF0C0D0F)), state = state, contentPadding = PaddingValues(10.dp)) {
+            items(lines) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = Color(0xFFC9D1D9)) }
+        }
+    }
+}
+
+/**
+ * The things that are set once and left: which ECU the app is talking to, and the app's own
+ * version and updates. The Log tab keeps what describes the connection.
+ */
+@Composable
+private fun SettingsScreen(ui: Ui, vm: DiagViewModel) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("ECU", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "This app is built and tested on the 1.6M Ducatis. The others are here for anyone who wants to try them: " +
+                        "the ECU gives the same answers at power-on whatever it is bolted to, so it has to be told.",
+                    color = Dim, fontSize = 13.sp,
+                )
+                val locked = ui.conn != Conn.DISCONNECTED
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    m16.core.Bike.entries.forEach { b ->
+                        FilterChip(selected = ui.bike == b, enabled = !locked || ui.bike == b, onClick = { if (!locked) vm.setBike(b) },
+                            label = { Text(b.label, fontSize = 13.sp) })
+                    }
+                }
+                Text(ui.bike.detail.replaceFirstChar { it.uppercase() } + ".", fontSize = 13.sp)
+                if (locked) Text("Disconnect to change it.", color = Dim, fontSize = 12.sp)
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("App", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(4.dp))
+                Info("Version", BuildInfo.VERSION)
                 val uris = androidx.compose.ui.platform.LocalUriHandler.current
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Updates", color = Dim, fontSize = 13.sp, modifier = Modifier.width(130.dp))
@@ -815,15 +853,6 @@ private fun LogScreen(ui: Ui, vm: DiagViewModel, onShare: () -> Unit) {
                         modifier = Modifier.clickable(onClickLabel = "Open the source repository") { uris.openUri(BuildInfo.REPO) })
                 }
             }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onShare) { Text("Share log") }
-            OutlinedButton(onClick = { vm.clearLog(); lines = emptyList() }) { Text("Clear") }
-        }
-        Spacer(Modifier.height(8.dp))
-        LazyColumn(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Color(0xFF0C0D0F)), state = state, contentPadding = PaddingValues(10.dp)) {
-            items(lines) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, color = Color(0xFFC9D1D9)) }
         }
     }
 }

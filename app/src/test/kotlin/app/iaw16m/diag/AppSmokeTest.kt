@@ -186,7 +186,7 @@ class AppSmokeTest {
         compose.onNodeWithText("Demo").assertDoesNotExist()
         connectSimulated(vm)
         compose.waitForIdle()
-        for (tab in listOf("Record", "Tests", "Log", "Live")) {
+        for (tab in listOf("Record", "Tests", "Log", "Settings", "Live")) {
             compose.onAllNodesWithText(tab, substring = true)[0].performClick()
             compose.waitForIdle()
         }
@@ -302,6 +302,9 @@ class AppSmokeTest {
             assertEquals(m16.core.Bike.DUCATI_TWIN, vm.ui.value.bike)
             assertEquals("916", m16.core.MapGrid.tables.label)
             compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
+            compose.onNodeWithText("MV Agusta").assertDoesNotExist()        // not on the connect screen
+            compose.onAllNodesWithText("Settings", substring = true)[0].performClick()
+            compose.waitForIdle()
             compose.onNodeWithText("MV Agusta").performClick()
             compose.waitForIdle()
             assertEquals(m16.core.Bike.MV_750, vm.ui.value.bike)
@@ -331,7 +334,7 @@ class AppSmokeTest {
         prefs.edit().clear().commit()
         val vm = DiagViewModel(app)
         compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
-        compose.onAllNodesWithText("Log", substring = true)[0].performClick()
+        compose.onAllNodesWithText("Settings", substring = true)[0].performClick()
         compose.onNodeWithText("Check for updates").assertExists()
 
         vm.answerCheck(DiagViewModel.Fetched.Ok("""{"tag_name":"v${BuildInfo.VERSION}"}"""), now = 1_000L)

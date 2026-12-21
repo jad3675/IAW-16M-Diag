@@ -93,6 +93,7 @@ class ScreenshotTest {
         shot("trace_injector")
         compose.onNodeWithText("Close").performClick()
         compose.waitForIdle()
+        tab("Settings"); shot("settings")
         tab("Record"); shot("record")
         compose.runOnUiThread { vm.showSurface(true) }
         shot("surface")
