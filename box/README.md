@@ -102,6 +102,12 @@ temperature twice. Throttle angle comes from the stock sensor characteristic, no
 image. Nothing is sent while the box has no ECU, so the logger shows the channels as lost and
 not frozen.
 
+### Flashing and testing a new board
+
+`16M-Box-Tool.exe` in Windows does both, with the firmware packed in: see [tool/](tool/README.md).
+It checks the K driver, the ADC and the radios by itself, then walks through what needs a meter, a
+jumper or a pair of eyes.
+
 ### Updating the firmware
 
 The first load goes in through J5. From firmware 0.4 on, the rest can go over the box's own wifi:
@@ -163,6 +169,7 @@ the project selects.
 | `firmware/src/main.cpp` | ESP32 glue: UART2 to the line driver, the ADC, Bluetooth, wifi, the AiM UART, LED and button. |
 | `firmware/web/` | The wifi pages (readings, setup, update), embedded in the firmware as they stand. |
 | `firmware/host/host_main.cpp` | The engine built for a desk, for the tests above. |
+| `tool/` | The flashing and bench-test program, a Python package, and `build.py` that packs it into an exe. |
 | `docs/` | Hardware, link, wiring diagram, enclosure. `tools/make_box_wiring.py` redraws the diagram. |
 | `pcb/` | KiCad 9 schematic and board, Gerbers, JLCPCB order files, parts list, and the scripts that build them. |
 

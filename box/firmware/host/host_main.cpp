@@ -24,6 +24,7 @@
 #endif
 
 #include "m16_aim.h"
+#include "m16_bench.h"
 #include "m16_box.h"
 #include "m16_setup.h"
 #include "m16_update.h"
@@ -363,6 +364,31 @@ int selftest() {
         for (const char* q : bad) CHECK(!setup::parse(q, code, name), "setup accepted \"%s\"", q);
         CHECK(setup::validCode("135790") && setup::validCode("000001") && !setup::validCode("012345") && !setup::validCode("987654"), "codes");
         CHECK(strlen(setup::DEFAULT_WIFI_PASSWORD) >= 8, "the default wifi password is too short for WPA2");
+    }
+    // 3b. the bench test's exercise of the line
+    {
+        struct Wire : Port {
+            int fault = 0; std::deque<uint8_t> q; int n = 0; bool harmful = false; Baud baud = Baud::Init1200;
+            void setBaud(Baud b) override { baud = b; }
+            void write(uint8_t b) override {
+                harmful = harmful || !LineGuard::allowed(baud == Baud::Init1200 ? LineGuard::Mode::Init : LineGuard::Mode::Diag, b);
+                n++;
+                if (fault == 1) return;                       // dead
+                if (fault == 2 && n % 50 == 0) b ^= 4;        // a bad bit now and then
+                if (fault == 3) b = 0;                        // stuck low
+                q.push_back(b);
+            }
+            int read(uint32_t) override { if (q.empty()) return -1; int b = q.front(); q.pop_front(); return b; }
+            void purge() override { q.clear(); }
+            uint64_t micros() override { return 0; }
+            void sleepMs(uint32_t) override {}
+        };
+        for (Baud b : {Baud::Init1200, Baud::Diag7812}) for (int fault = 0; fault < 4; fault++) {
+            Wire w; w.fault = fault;
+            auto e = bench::echo(w, b);
+            bool should = fault == 0 || (fault == 2 && b == Baud::Init1200);     // too few bytes there to meet the bad one
+            CHECK(e.good() == should && !w.harmful, "bench echo, fault %d", fault);
+        }
     }
     // 4. new firmware by wifi: a good file goes in whole, anything else leaves the box as it was
     {

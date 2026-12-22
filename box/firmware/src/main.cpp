@@ -27,6 +27,7 @@
 #include "esp_timer.h"
 
 #include "m16_aim.h"
+#include "m16_bench.h"
 #include "m16_box.h"
 #include "m16_setup.h"
 #include "m16_text.h"
@@ -46,7 +47,7 @@ extern "C" bool verifyRollbackLater() { return true; }
 namespace {
 
 #define FW_MAJOR_ 0
-#define FW_MINOR_ 4
+#define FW_MINOR_ 5
 #define TEXT_(x) #x
 #define TEXT(x) TEXT_(x)
 constexpr uint8_t FW_MAJOR = FW_MAJOR_, FW_MINOR = FW_MINOR_;
@@ -603,6 +604,137 @@ void webTask(void*) {
     }
 }
 
+// -------------------------------------------------------------- bench test
+//
+// For the Windows tool in box/tool, over the serial port: a board on a desk, no ECU. Each command
+// is a line beginning with @, and so is each answer. "@bench on" stops the ECU conversation and
+// the BOOT button's usual work. It is refused while an ECU is answering, and ends by itself two
+// minutes after the last command.
+
+enum class Job : uint8_t { None, Echo, Low, High };
+volatile bool benchAsked = false, benching = false;
+volatile Job job = Job::None;
+volatile uint32_t benchUntil = 0, lowUntil = 0;
+volatile uint8_t ledSays = 0;             // 0 as usual, 1 on, 2 off
+volatile uint8_t presses = 0;
+m16::bench::Echo echo1200, echo7812;
+
+void holdLine(bool low) {
+    // An idle transmitter turned upside down is a line held low, by both drivers.
+    uart_set_line_inverse(K_UART, low ? UART_SIGNAL_TXD_INV : UART_SIGNAL_INV_DISABLE);
+    lowUntil = low ? millis() + 20000 : 0;
+}
+
+/** The ECU task's half: it owns the line, so it does the work. */
+void bench() {
+    benching = true;
+    while (benchAsked) {
+        uint32_t now = millis();
+        if (int32_t(now - benchUntil) > 0) benchAsked = false;
+        if (lowUntil != 0 && int32_t(now - lowUntil) > 0) holdLine(false);
+        switch (job) {
+            case Job::Echo:
+                holdLine(false);
+                echo1200 = m16::bench::echo(kline, m16::Baud::Init1200);
+                echo7812 = m16::bench::echo(kline, m16::Baud::Diag7812);
+                break;
+            case Job::Low: holdLine(true); break;
+            case Job::High: holdLine(false); break;
+            case Job::None: break;
+        }
+        job = Job::None;
+        vTaskDelay(pdMS_TO_TICKS(5));
+    }
+    holdLine(false);
+    vTaskDelay(pdMS_TO_TICKS(5));
+    kline.purge();
+    ledSays = 0;
+    benching = false;
+}
+
+bool ecuAnswering() { return shownState == m16::State::Polling || shownState == m16::State::Test; }
+
+template <class Until>
+bool waitFor(uint32_t ms, Until until) {
+    for (uint32_t since = millis(); millis() - since < ms; delay(5)) if (until()) return true;
+    return until();
+}
+
+bool run(Job j) { job = j; return waitFor(6000, [] { return job == Job::None; }); }
+
+void command(const char* s) {
+    if (!strcmp(s, "@info")) {
+        uint8_t mac[6];
+        esp_read_mac(mac, ESP_MAC_WIFI_STA);
+        Serial.printf("\n@info version=%u.%u slot=%s trial=%d setup=%d mac=%02X%02X%02X%02X%02X%02X flash=%u rev=%u reset=%d heap=%u state=%u name=%s\n",
+                      FW_MAJOR, FW_MINOR, esp_ota_get_running_partition()->label, onTrial, configured, mac[0], mac[1], mac[2], mac[3], mac[4], mac[5],
+                      unsigned(ESP.getFlashChipSize()), unsigned(ESP.getChipRevision()), int(esp_reset_reason()), unsigned(ESP.getFreeHeap()),
+                      unsigned(shownState), boxName);
+        return;
+    }
+    if (!strcmp(s, "@bench on")) {
+        benchUntil = millis() + 120000;
+        presses = 0;
+        benchAsked = true;
+        // The conversation is left at the end of its current step, a few seconds at most.
+        bool in = waitFor(9000, [] { return benching || !benchAsked; }) && benching;
+        if (!in) benchAsked = false;
+        Serial.printf("\n@bench %s\n", in ? "on" : ecuAnswering() ? "refused an ECU is answering" : "refused busy");
+        return;
+    }
+    if (!benching) { Serial.println("\n@error bench is off"); return; }
+    benchUntil = millis() + 120000;
+    if (!strcmp(s, "@bench off")) {
+        benchAsked = false;
+        waitFor(6000, [] { return !benching; });
+        Serial.println("\n@bench off");
+    } else if (!strcmp(s, "@echo")) {
+        bool done = run(Job::Echo);
+        Serial.printf("\n@echo done=%d a=%u/%u/%u b=%u/%u/%u\n", done, echo1200.back, echo1200.sent, echo1200.wrong, echo7812.back, echo7812.sent, echo7812.wrong);
+    } else if (!strcmp(s, "@low") || !strcmp(s, "@high")) {
+        run(s[1] == 'l' ? Job::Low : Job::High);
+        delay(20);
+        Serial.printf("\n@line hears=%d\n", gpio_get_level(gpio_num_t(PIN_K_RX)));
+    } else if (!strcmp(s, "@adc")) {
+        int16_t mv[2];
+        uint8_t valid = wideband.read(mv);
+        Serial.printf("\n@adc found=%d mv1=%d mv2=%d\n", valid == 3, mv[0], mv[1]);
+    } else if (!strcmp(s, "@button")) {
+        Serial.printf("\n@button down=%d presses=%u\n", digitalRead(PIN_BUTTON) == LOW, presses);
+    } else if (!strcmp(s, "@led on") || !strcmp(s, "@led off")) {
+        ledSays = s[6] == 'n' ? 1 : 2;
+        Serial.println("\n@led ok");
+    } else if (!strcmp(s, "@radio")) {
+        bool ap = wifiOn && WiFi.softAPIP() != IPAddress();
+        int seen = -1, best = -127;
+        if (ap) {                                        // listen as well, which tries the aerial
+            WiFi.mode(WIFI_AP_STA);
+            seen = WiFi.scanNetworks();
+            for (int i = 0; i < seen; i++) if (WiFi.RSSI(i) > best) best = WiFi.RSSI(i);
+            WiFi.scanDelete();
+            WiFi.mode(WIFI_AP);
+        }
+        Serial.printf("\n@radio wifi=%d seen=%d best=%d bluetooth=%d name=%s\n", ap, seen, best, NimBLEDevice::getAdvertising()->isAdvertising(), boxName);
+    } else {
+        Serial.println("\n@error unknown");
+    }
+}
+
+void serialCommands() {
+    static char line[24];
+    static size_t n = 0;
+    while (Serial.available() > 0) {
+        char c = char(Serial.read());
+        if (c == '\r') continue;
+        if (c == '\n') {
+            line[n < sizeof line ? n : 0] = 0;           // too long: nothing of ours
+            n = 0;
+            if (line[0] == '@') command(line);
+        } else if (n < sizeof line - 1) line[n++] = c;
+        else n = sizeof line;
+    }
+}
+
 void widebandTask(void*) { wideband.run(); }
 
 void ecuTask(void*) {
@@ -610,7 +742,12 @@ void ecuTask(void*) {
     // other restart it may still be in diagnostic mode, so look for that first.
     m16::Box::BootKind boot = esp_reset_reason() == ESP_RST_POWERON ? m16::Box::BootKind::PowerOn : m16::Box::BootKind::Warm;
     static m16::Box box(kline, phone, boot, FW_MAJOR, FW_MINOR, &wideband, &calStore);
-    for (;;) box.step();
+    for (;;) {
+        if (benchAsked) {
+            if (ecuAnswering()) benchAsked = false; else bench();
+        }
+        box.step();
+    }
 }
 
 }  // namespace
@@ -656,6 +793,7 @@ void setup() {
 }
 
 void loop() {
+    serialCommands();
     // LED: steady while polling, slow blink while looking for the ECU, fast blink on a line fault.
     uint32_t now = millis();
     bool on;
@@ -664,11 +802,21 @@ void loop() {
         case m16::State::LineFault: on = (now / 100) % 2; break;
         default: on = (now / 500) % 2;
     }
+    if (ledSays != 0) on = ledSays == 1;
     digitalWrite(PIN_LED, on);
 
     // BOOT: a short press turns the wifi page on or off, and the choice is kept. Held for five
     // seconds it forgets every paired phone, the code and the name: the box is as new.
     static uint32_t heldSince = 0;
+    if (benching) {                      // only counted, so a test press cannot turn the wifi off or wipe the box
+        static bool was = false;
+        bool down = digitalRead(PIN_BUTTON) == LOW;
+        if (down && !was) presses = presses + 1;
+        was = down;
+        heldSince = 0;
+        delay(20);
+        return;
+    }
     if (digitalRead(PIN_BUTTON) == LOW) {
         if (heldSince == 0) heldSince = now | 1;
         if (now - heldSince > 5000) {

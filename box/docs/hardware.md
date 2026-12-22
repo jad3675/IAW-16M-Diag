@@ -225,6 +225,8 @@ Nothing on this half of the board connects to the ECU.
 
 ## Rev B board: first power-up
 
+Steps 2 and 3 are what the [Windows tool](../tool/README.md) does. Step 1 comes first either way.
+
 The board arrives assembled with no firmware. Nothing on the bike until steps 1 to 3 pass.
 
 1. **Power alone.** 12 V into J1 (+12V and GND) from a bench supply, a 1 A wall adapter or a
