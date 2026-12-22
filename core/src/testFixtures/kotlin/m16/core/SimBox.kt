@@ -9,7 +9,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /**
- * A daughter box on a desk: the box firmware's protocol engine (box/firmware/lib/m16box, C++)
+ * A daughter box on a desk: the box firmware's protocol engine (firmware/lib/m16box in the IAW-16M-Box repo, C++)
  * built for this machine and run as a program, with [sim] on its serial port and this object as
  * the radio link. Both ends of the link and the ECU conversation run together, in real time.
  *
@@ -133,13 +133,27 @@ class SimBox(
         var whyNot: String? = null
             private set
 
-        /** The firmware built for this machine, building it first if need be. Null without a C++ compiler. */
+        /**
+         * The box's source, from its own repo: where M16_BOX says, or the repo this one is a submodule
+         * of, or a clone beside this one. The tests run in a module's folder, one down from the root.
+         */
+        private fun firmware(): File? {
+            System.getenv("M16_BOX")?.let { return File(it, "firmware") }     // told where: do not go looking elsewhere
+            return listOf("../..", "../../IAW-16M-Box", "../../iaw-16m-box").map { File(it, "firmware") }
+                .firstOrNull { File(it, "lib/m16box").isDirectory }
+        }
+
+        /**
+         * The firmware built for this machine, building it first if need be. Null without its source or
+         * a C++ compiler, and the tests are skipped; with M16_BOX set they are meant to run, so it throws.
+         */
+        fun program(): File? = find() ?: System.getenv("M16_BOX")?.let { error("box firmware not built: $whyNot") }
+
         @Synchronized
-        fun program(): File? {
+        private fun find(): File? {
             built?.let { return it }
             if (whyNot != null) return null
-            val dir = listOf("../box/firmware", "box/firmware").map { File(it) }.firstOrNull { it.isDirectory }
-                ?: run { whyNot = "box/firmware not found"; return null }
+            val dir = firmware() ?: run { whyNot = "the IAW-16M-Box repo is not beside this one, and M16_BOX does not say where it is"; return null }
             val out = File("build/boxhost").apply { mkdirs() }
             val exe = File(out, if (System.getProperty("os.name").startsWith("Windows")) "m16box-host.exe" else "m16box-host")
             for (cxx in listOfNotNull(System.getenv("CXX"), "c++", "g++", "clang++")) {

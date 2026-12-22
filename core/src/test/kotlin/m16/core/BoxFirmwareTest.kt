@@ -12,7 +12,7 @@ import kotlin.test.fail
 
 /**
  * The daughter box's firmware against the simulated ECU. The firmware's protocol engine
- * (box/firmware/lib/m16box, C++) is built for this machine and run as a program; its serial port
+ * (firmware/lib/m16box in the IAW-16M-Box repo, C++) is built for this machine and run as a program; its serial port
  * is wired to [SimEcu] and its Bluetooth frames are read with [BoxLink], so both ends of the link
  * and the ECU conversation are exercised together, in real time.
  *

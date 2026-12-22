@@ -1,5 +1,0 @@
-*.kicad_prl
-*-backup*
-fp-info-cache
-__pycache__/
-logs/

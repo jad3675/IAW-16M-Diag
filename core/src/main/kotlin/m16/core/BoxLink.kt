@@ -3,7 +3,7 @@ package m16.core
 /**
  * The phone's end of the link to the daughter box: a small ESP32 board on the diagnostic plug
  * that holds the conversation with the ECU itself and passes on what it reads. Described in
- * box/docs/link.md; the box's end is box/firmware/lib/m16box.
+ * docs/link.md in the IAW-16M-Box repo; the box's end is firmware/lib/m16box there.
  *
  * The box sends raw ECU bytes, not scaled values, so [Scale] and [Faults] stay the only place
  * that says what a byte means.

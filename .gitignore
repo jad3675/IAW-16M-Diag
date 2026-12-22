@@ -15,7 +15,3 @@ keystore/
 *.keystore
 keystore.properties
 
-# daughter box firmware builds
-.pio/
-m16box-host
-m16box-host.exe

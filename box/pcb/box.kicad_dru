@@ -1,9 +1,0 @@
-(version 1)
-# Hand-soldered pads and a JLC-assembled board alike: one thermal spoke into the pour is enough.
-(rule "spokes"
-  (constraint min_resolved_spokes 1))
-# The screw terminals are interlocking 7.0 mm blocks set 7.1 mm apart; the library
-# courtyard is a little wider than the real body.
-(rule "terminal blocks side by side"
-  (condition "A.Reference == 'J?' && B.Reference == 'J?' && A.Reference != 'J5' && A.Reference != 'J6' && B.Reference != 'J5' && B.Reference != 'J6'")
-  (constraint courtyard_clearance (min -2mm)))

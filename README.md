@@ -40,7 +40,7 @@ Known unknowns:
   what each value means and how it is scaled may not be. Untested; reports and logs are welcome.
 - Whether a cable that leaves the L-line unconnected works at all. Probably not: the 1.6M listens
   on L and answers on K, and the diagnostic-tool forums say both lines are required. See
-  [box/docs/hardware.md](box/docs/hardware.md#the-l-wire).
+  [the box's hardware notes](https://github.com/jad3675/IAW-16M-Box/blob/main/docs/hardware.md#the-l-wire).
 - Whether aftermarket chips that altered the firmware still answer diagnostics. One that changed
   only the tables does.
 - Whether the ECU remembers that the mixture screw is in use across a key-off. Its code keeps the
@@ -268,8 +268,9 @@ also log one or two wideband controllers beside the ECU's values, serve a web pa
 with no app, and feed an AiM logger.
 
 It has been designed, written and tested against the simulated ECU, the app included. **Nobody
-has built one yet**, so everything about it on real hardware is unknown. Wiring diagram, parts
-list, firmware and the list of unknowns are in [box/](box/README.md).
+has run one yet**, so everything about it on real hardware is unknown. Wiring diagram, parts
+list, circuit board, firmware and the list of unknowns are in its own repo,
+[IAW-16M-Box](https://github.com/jad3675/IAW-16M-Box).
 
 With a wideband on the box, the Live tab shows lambda, the log gains four columns, and the Record
 tab's 3D view and the log viewer can show measured lambda in each fuel-map cell. Choose the
@@ -346,8 +347,9 @@ Keep the same key across releases, or users will have to uninstall before updati
   without a phone.
 
 - `:core:test` also builds the daughter box's firmware for the desktop and runs it against the same
-  simulated ECU, if a C++ compiler is on the path, and `:app:testDebugUnitTest` then runs a whole
-  session of the app through it. Without a compiler those tests are skipped. They run in real
+  simulated ECU, if the [box's repo](https://github.com/jad3675/IAW-16M-Box) is cloned beside this one (or `M16_BOX`
+  says where it is) and a C++ compiler is on the path, and `:app:testDebugUnitTest` then runs a whole
+  session of the app through it. Without either those tests are skipped. They run in real
   time, so `:core:test` takes about three minutes.
 
 If Robolectric cannot download its Android runtime by itself, set `ROBOLECTRIC_DEPS` to a folder
@@ -360,7 +362,6 @@ holding the `android-all-instrumented` jars and it runs offline.
 | `core/` | Plain Kotlin, no Android. Protocol (`Ecu16M`), scaling and fault tables (`Model`), logging (`Logging`), map grid and chip images (`MapGrid`), analysis (`Analysis`, `Track`). |
 | `core/src/testFixtures/` | The simulated ECU. Used by the tests, not shipped in the app. |
 | `app/` | Compose UI, USB transport, phone sensors, recording service. |
-| `box/` | The daughter box: hardware notes, link definition, ESP32 firmware and its wifi page. |
 
 ## Protocol
 
