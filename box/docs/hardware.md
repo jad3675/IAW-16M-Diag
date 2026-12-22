@@ -236,7 +236,8 @@ The board arrives assembled with no firmware. Nothing on the bike until steps 1 
    unconnected** while the board has 12 V: two supplies on one rail is how adapters die. (Powering
    from the adapter's 3.3 V alone, with no 12 V, can work, but many adapters give about 50 mA there
    and the ESP32 browns out when the radio starts.) Hold BOOT (SW2), tap RESET (SW1), let go of
-   BOOT, then `pio run -t upload`. Later updates go over wifi.
+   BOOT, then `pio run -t upload`. Later updates go the same way: the
+   firmware has no over-the-air update yet.
 3. **Bench check.** `pio device monitor` on the same adapter. The log should say `NOT SET UP`, then
    alternate between handshake and listening for the ECU. With nothing on K or L, TP1 and TP2 sit
    near TP6 (the 510 Ω pull-ups). `LINE FAULT` here means the box cannot hear its own bytes.

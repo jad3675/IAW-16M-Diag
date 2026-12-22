@@ -42,7 +42,8 @@ LED's anode (cathode to pin 4). The LED already has its 1 k resistor on the boar
 - **J5** is the programming header: GND, TXD0, RXD0, EN, IO0, 3V3. JLC can't load
   firmware, so the first flash is yours: a **3.3 V** USB-serial adapter (its TX to RXD0,
   RX to TXD0, grounds together, and its 3.3 V to 3V3 only if nothing else powers the
-  board). Hold BOOT, tap RESET, let go of BOOT, upload. After that, updates go over wifi.
+  board). Hold BOOT, tap RESET, let go of BOOT, upload. Later updates go the same
+  way: the firmware has no over-the-air update yet.
 
 ## Ordering from JLCPCB
 
