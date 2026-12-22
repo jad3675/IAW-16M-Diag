@@ -16,11 +16,13 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <Preferences.h>
+#include <Update.h>
 #include <WiFi.h>
 #include <Wire.h>
 
 #include "driver/uart.h"
 #include "esp_mac.h"
+#include "esp_ota_ops.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 
@@ -28,15 +30,30 @@
 #include "m16_box.h"
 #include "m16_setup.h"
 #include "m16_text.h"
+#include "m16_update.h"
 
 extern const char pageStart[] asm("_binary_web_index_html_start");
 extern const char pageEnd[] asm("_binary_web_index_html_end");
 extern const char setupStart[] asm("_binary_web_setup_html_start");
 extern const char setupEnd[] asm("_binary_web_setup_html_end");
+extern const char updateStart[] asm("_binary_web_update_html_start");
+extern const char updateEnd[] asm("_binary_web_update_html_end");
+
+// Arduino would otherwise call a new image good the moment it starts. Ours has to bring its wifi
+// page up and stay up first (webTask), or the bootloader goes back to the old one.
+extern "C" bool verifyRollbackLater() { return true; }
 
 namespace {
 
-constexpr uint8_t FW_MAJOR = 0, FW_MINOR = 3;
+#define FW_MAJOR_ 0
+#define FW_MINOR_ 4
+#define TEXT_(x) #x
+#define TEXT(x) TEXT_(x)
+constexpr uint8_t FW_MAJOR = FW_MAJOR_, FW_MINOR = FW_MINOR_;
+// How an update is recognised as this box's firmware: m16_update.h looks for it in the file. It
+// is also where the version shown comes from, so it is always linked in.
+const char FW_MARKER[] = "16M-BOX-FIRMWARE:" TEXT(FW_MAJOR_) "." TEXT(FW_MINOR_) ";";
+constexpr uint32_t SETTLED_MS = 15000;    // a new image that has run this long with its page up is kept
 
 // ---- pins (ESP32-DevKitC, WROOM-32E)
 constexpr int PIN_K_TX = 17;      // to L9637D pin 4 (TX)
@@ -63,6 +80,8 @@ volatile uint8_t droppedFrames = 0;
 volatile bool phoneConnected = false;
 volatile bool pageWatched = false;
 volatile bool wifiOn = false;
+volatile bool updating = false;   // taking in new firmware: no commands to the ECU meanwhile
+volatile bool onTrial = false;    // new firmware that has not proved itself yet
 bool configured = false;          // the owner has chosen the code. Fixed for the life of a boot: setup ends in a restart.
 uint32_t boxCode = 0;
 volatile m16::State shownState = m16::State::Boot;
@@ -209,7 +228,7 @@ struct PhoneLink : m16::Link {
     }
     uint8_t poll(uint8_t* frame, uint8_t cap) override {
         Frame f;
-        if (xQueueReceive(fromPhone, &f, 0) != pdTRUE || f.len > cap) return 0;
+        if (xQueueReceive(fromPhone, &f, 0) != pdTRUE || f.len > cap || updating) return 0;
         memcpy(frame, f.data, f.len);
         return f.len;
     }
@@ -415,6 +434,87 @@ void handleSetup(WiFiClient& c, const String& request) {
     ESP.restart();
 }
 
+// -------------------------------------------------------- new firmware, by wifi
+
+const char* updateRefusal() { return m16::update::refusal(configured, shownState == m16::State::Test, snapshotNow()); }
+
+/** "0.4|app0|settled|": version, slot, whether it has proved itself, and why it cannot be updated now. */
+String versionLine() {
+    const char* why = updateRefusal();
+    String v = strchr(FW_MARKER, ':') + 1;
+    v.remove(v.length() - 1);
+    return v + "|" + esp_ota_get_running_partition()->label + "|" + (onTrial ? "trial" : "settled") + "|" + (why ? why : "");
+}
+
+void sendPlain(WiFiClient& c, const char* status, const String& body) {
+    c.printf("HTTP/1.1 %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %u\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", status, unsigned(body.length()));
+    c.print(body);
+}
+
+struct Upload {
+    WiFiClient& c;
+    int read(uint8_t* buf, size_t cap) {
+        for (uint32_t since = millis(); millis() - since < 10000;) {
+            int n = c.available();
+            if (n > 0) return c.read(buf, size_t(n) < cap ? size_t(n) : cap);
+            if (!c.connected()) return 0;
+            vTaskDelay(1);
+        }
+        return 0;
+    }
+};
+
+struct SpareSlot {
+    bool begin(uint32_t size) { return Update.begin(size); }
+    bool write(uint8_t* p, size_t n) { return Update.write(p, n) == n; }
+    bool finish() { return Update.end(); }           // checks the image's own SHA-256 before switching to it
+    void abandon() { Update.abort(); }
+};
+
+/** POST /update, the file as the body. Restarts into the new firmware if it is good. */
+void handleUpdate(WiFiClient& c) {
+    m16::update::Head head;
+    char text[128];
+    bool ended = false;
+    for (int lines = 0; lines < 60 && !ended; lines++) {
+        size_t n = c.readBytesUntil('\n', text, sizeof text - 1);     // a longer line comes in pieces, which match nothing
+        while (n > 0 && text[n - 1] == '\r') n--;
+        text[n] = 0;
+        ended = n == 0;
+        head.line(text);
+    }
+    if (!head.asked) { sendPlain(c, "403 Forbidden", "Use the box's update page."); return; }
+    if (const char* why = updateRefusal()) { sendPlain(c, "409 Conflict", why); return; }
+    const esp_partition_t* spare = esp_ota_get_next_update_partition(nullptr);
+    uint8_t* buf = static_cast<uint8_t*>(malloc(4096));
+    if (!spare || !buf) { free(buf); sendPlain(c, "500 Internal Server Error", "The box has no room to do that."); return; }
+    if (head.expects) c.print("HTTP/1.1 100 Continue\r\n\r\n");
+
+    Serial.printf("Update: taking in %u bytes\n", unsigned(head.length));
+    updating = true;
+    Upload in{c};
+    SpareSlot slot;
+    m16::update::Result r = m16::update::receive(in, slot, head.length, spare->size, buf, 4096);
+    if (!r.ok) {
+        Serial.printf("Update refused: %s (%s)\n", r.why, Update.errorString());
+        // Take what is still coming for a moment, or the browser never sees the reason.
+        for (uint32_t since = millis(); millis() - since < 3000 && c.connected();) {
+            if (c.available() > 0) c.read(buf, 4096); else vTaskDelay(1);
+        }
+        sendPlain(c, "400 Bad Request", r.why);
+        free(buf);
+        updating = false;
+        return;
+    }
+    free(buf);
+    sendPlain(c, "200 OK", spare->label);
+    c.flush();
+    c.stop();
+    Serial.printf("Update: version %s is in. Restarting.\n", r.version);
+    delay(1000);
+    ESP.restart();
+}
+
 void webTask(void*) {
     WiFiServer server(80);
     WiFiClient watchers[2];
@@ -446,9 +546,15 @@ void webTask(void*) {
             else Serial.printf("NOT SET UP. Join \"%s\" with password %s and open http://%s/ to choose this box's code.\n", boxName, password, WiFi.softAPIP().toString().c_str());
         }
 
+        if (onTrial && millis() > SETTLED_MS) {
+            esp_ota_mark_app_valid_cancel_rollback();
+            onTrial = false;
+            Serial.println("The new firmware has settled. It stays.");
+        }
+
         WiFiClient c = server.accept();
         if (c) {
-            c.setTimeout(1);
+            c.setTimeout(500);                               // milliseconds
             String request = c.readStringUntil('\n');
             if (request.startsWith("GET /events")) {
                 c.print("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nretry: 2000\n\n");
@@ -458,6 +564,15 @@ void webTask(void*) {
                 lastStatus = 0;
             } else if (request.startsWith("GET /setup?")) {
                 handleSetup(c, request);
+                c.stop();
+            } else if (request.startsWith("GET /version")) {
+                sendPlain(c, "200 OK", versionLine());
+                c.stop();
+            } else if (request.startsWith("GET /update ") && configured) {
+                sendHtml(c, updateStart, updateEnd);
+                c.stop();
+            } else if (request.startsWith("POST /update ")) {
+                handleUpdate(c);
                 c.stop();
             } else if (request.startsWith("GET / ")) {
                 if (configured) sendHtml(c, pageStart, pageEnd); else sendHtml(c, setupStart, setupEnd);
@@ -513,6 +628,10 @@ void setup() {
     Serial.begin(115200);
     Serial.printf("\n16M daughter box, firmware %u.%u, link protocol %u\n", FW_MAJOR, FW_MINOR, m16::frame::PROTOCOL_VERSION);
 
+    esp_ota_img_states_t image;
+    onTrial = esp_ota_get_state_partition(esp_ota_get_running_partition(), &image) == ESP_OK && image == ESP_OTA_IMG_PENDING_VERIFY;
+    if (onTrial) Serial.println("New firmware, on trial: if it stops before it has settled, the old one comes back.");
+
     uint8_t mac[6];
     esp_read_mac(mac, ESP_MAC_BT);
     snprintf(boxName, sizeof boxName, "16M Box %02X%02X", mac[4], mac[5]);
@@ -522,7 +641,8 @@ void setup() {
     configured = prefs.getBool("setup", false) && boxCode >= 1 && boxCode <= 999999;
     String named = prefs.getString("name", "");
     // A new box has its wifi on, because that is the only way in to set it up.
-    wifiOn = !configured || prefs.getBool("wifi", true);
+    // So has new firmware on trial: its page coming up is how it proves itself.
+    wifiOn = !configured || onTrial || prefs.getBool("wifi", true);
     prefs.end();
     if (configured && named.length() > 0 && m16::setup::validName(named.c_str())) snprintf(boxName, sizeof boxName, "%s", named.c_str());
 

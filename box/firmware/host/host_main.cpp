@@ -26,6 +26,7 @@
 #include "m16_aim.h"
 #include "m16_box.h"
 #include "m16_setup.h"
+#include "m16_update.h"
 #include "m16_text.h"
 
 using namespace m16;
@@ -362,6 +363,63 @@ int selftest() {
         for (const char* q : bad) CHECK(!setup::parse(q, code, name), "setup accepted \"%s\"", q);
         CHECK(setup::validCode("135790") && setup::validCode("000001") && !setup::validCode("012345") && !setup::validCode("987654"), "codes");
         CHECK(strlen(setup::DEFAULT_WIFI_PASSWORD) >= 8, "the default wifi password is too short for WPA2");
+    }
+    // 4. new firmware by wifi: a good file goes in whole, anything else leaves the box as it was
+    {
+        struct In {
+            const std::vector<uint8_t>& d; size_t at, chunk;
+            int read(uint8_t* b, size_t cap) {
+                size_t n = d.size() - at; if (n > cap) n = cap; if (n > chunk) n = chunk;
+                if (n) std::memcpy(b, d.data() + at, n);
+                at += n; return int(n);
+            }
+        };
+        struct Flash {
+            std::vector<uint8_t> got; bool beginOk = true, writeOk = true, finishOk = true; int begun = 0, finished = 0, abandoned = 0;
+            bool begin(uint32_t) { begun++; return beginOk; }
+            bool write(uint8_t* p, size_t n) { got.insert(got.end(), p, p + n); return writeOk; }
+            bool finish() { finished++; return finishOk; }
+            void abandon() { abandoned++; }
+        };
+        uint8_t buf[4096];
+        const uint32_t room = 1966080, size = 150000;
+        auto image = [&](const char* mark, size_t at) { std::vector<uint8_t> v(size, 0x31); v[0] = 0xE9; std::memcpy(&v[at], mark, strlen(mark)); return v; };
+        for (size_t chunk : {size_t(1), size_t(7), size_t(1436), size_t(4096)})
+            for (size_t at : {size_t(1), size_t(4090), size_t(size - 21)}) {
+                auto v = image("16M-BOX-FIRMWARE:0.4;", at);
+                In in{v, 0, chunk}; Flash f;
+                auto r = update::receive(in, f, size, room, buf, sizeof buf);
+                CHECK(r.ok && !std::strcmp(r.version, "0.4") && f.got == v && f.finished == 1 && f.abandoned == 0, "good file, chunk %u at %u", unsigned(chunk), unsigned(at));
+            }
+        auto refused = [&](std::vector<uint8_t> v, uint32_t said, Flash f, const char* what) {
+            In in{v, 0, 4096};
+            auto r = update::receive(in, f, said, room, buf, sizeof buf);
+            CHECK(!r.ok && r.why && r.why[0], "accepted: %s", what);
+            CHECK(f.abandoned == (f.begun && f.beginOk && !f.finished ? 1 : 0), "slot left open: %s", what);
+            return f.finished;
+        };
+        auto good = image("16M-BOX-FIRMWARE:0.4;", 5000);
+        CHECK(!refused(good, size + 1, Flash(), "cut short"), "a short upload was finished");
+        CHECK(!refused(image("some other project", 5000), size, Flash(), "another project"), "a foreign image was finished");
+        for (const char* m : {"16M-BOX-FIRMWARE:", "16M-BOX-FIRMWARE:0;", "16M-BOX-FIRMWARE:0.;", "16M-BOX-FIRMWARE:.4;", "16M-BOX-FIRMWARE:0.4.1;", "16M-BOX-FIRMWARE:0.4x"})
+            CHECK(!refused(image(m, 5000), size, Flash(), m), "bad marker %s was finished", m);
+        auto text = good; text[0] = '<';
+        CHECK(!refused(text, size, Flash(), "not an image"), "not an image");
+        CHECK(!refused(good, 0, Flash(), "no length") && !refused(good, room + 1, Flash(), "too big"), "sizes");
+        Flash f; f.beginOk = false; CHECK(!refused(good, size, f, "slot will not open"), "begin");
+        f = Flash(); f.writeOk = false; CHECK(!refused(good, size, f, "write fails"), "write");
+        f = Flash(); f.finishOk = false; CHECK(refused(good, size, f, "checksum wrong") == 1, "finish");
+
+        update::Head h;
+        h.line("Host: 192.168.4.1"); h.line("content-LENGTH:  1260625"); h.line("X-16M-Update: 1"); h.line("Expect: 100-continue");
+        CHECK(h.length == 1260625 && h.asked && h.expects, "headers");
+        update::Head e; e.line("Content-Length: -5"); e.line("X-16M-Update: 10");
+        CHECK(e.length == 0 && !e.asked && !e.expects, "bad headers");
+        Snapshot s;
+        CHECK(!update::refusal(true, false, s) && update::refusal(false, false, s) && update::refusal(true, true, s), "refusals");
+        s.polling = true; CHECK(!update::refusal(true, false, s), "engine stopped");
+        s.fgstat = FGSTAT_ENGINE_TURNING; CHECK(update::refusal(true, false, s), "engine turning");
+        s.polling = false; CHECK(!update::refusal(true, false, s), "a stale reading should not block");
     }
     // and a box that has not been set up takes no test and no calibration, even from a phone that asks properly
     {

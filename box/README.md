@@ -102,6 +102,28 @@ temperature twice. Throttle angle comes from the stock sensor characteristic, no
 image. Nothing is sent while the box has no ECU, so the logger shows the channels as lost and
 not frozen.
 
+### Updating the firmware
+
+The first load goes in through J5. From firmware 0.4 on, the rest can go over the box's own wifi:
+
+1. Build it with `pio run`. The file is `box/firmware/.pio/build/box/firmware.bin`. Have it on the
+   phone or computer before joining the box's wifi, which has no internet.
+2. Join the box's wifi, open `http://192.168.4.1/update`, choose the file, tap Update. Engine off.
+3. Leave the power on until the page says it is done: a restart, then about 15 seconds.
+
+Or, from a computer on the box's wifi:
+
+    curl -H "X-16M-Update: 1" --data-binary @firmware.bin http://192.168.4.1/update
+
+The new image goes into a second slot and the running one is left alone. The box checks that the
+file is its own firmware, that all of it arrived and that its checksum is right, and only then
+switches. The new firmware is on trial until its wifi page has been up and the box has run for 15
+seconds; if it crashes or loses power before that, the bootloader starts the old one again. Settings
+and paired phones are kept. It refuses while the engine is turning, while a test is running, and
+on a box that has not been set up. Whoever has the wifi password can update the box.
+
+An update that settles but breaks the wifi page later still needs J5.
+
 **BOOT button.** Short press: wifi page on or off. Held five seconds: forget every paired phone,
 the code and the name, and go back to being a new box. That is also the way back in if the code
 is lost. Press it after the board has started, not while it is powering up.
@@ -139,7 +161,7 @@ the project selects.
 |---|---|
 | `firmware/lib/m16box/` | Plain C++, no ESP32 in it. `m16_box.cpp` is the protocol engine, a port of `Ecu16M.kt` and `LivePoller`. `m16_guard.h` is the line guard, `m16_proto.h` the link, `m16_scale.h` the scaling, `m16_aim.h` the AiM stream, `m16_text.h` the page's line format. |
 | `firmware/src/main.cpp` | ESP32 glue: UART2 to the line driver, the ADC, Bluetooth, wifi, the AiM UART, LED and button. |
-| `firmware/web/index.html` | The wifi page, embedded in the firmware as it stands. |
+| `firmware/web/` | The wifi pages (readings, setup, update), embedded in the firmware as they stand. |
 | `firmware/host/host_main.cpp` | The engine built for a desk, for the tests above. |
 | `docs/` | Hardware, link, wiring diagram, enclosure. `tools/make_box_wiring.py` redraws the diagram. |
 | `pcb/` | KiCad 9 schematic and board, Gerbers, JLCPCB order files, parts list, and the scripts that build them. |
@@ -154,6 +176,9 @@ Only hardware can answer these. The first five are in the table at the end of
   the box drives L as well, and every source found says L is required.
 - Whether Bluetooth holds from where the box sits with the engine running, and whether wifi and
   Bluetooth share the one radio well enough to run both at once.
+- Whether an update over wifi goes through on a real board. The upload rules pass their tests, and
+  the slot switch and the fall-back after a crash or a power cut were run in an ESP32 emulator, but
+  the emulator has no wifi.
 - Whether an iPhone stays joined to a network with no internet behind it without being told to.
 - Whether pairing behaves as written on your phone. Android's handling of a first write to a
   protected characteristic varies between versions.

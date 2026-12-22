@@ -39,7 +39,7 @@ assert.strictEqual(rowsOut.length, 3);
 assert.strictEqual(rowsOut[1].split(',').length, Box.OUT.length);
 assert(rowsOut[1].startsWith('0.000,1000,100,16.9,2.300,16.0,80,23,760,13.87,06,,'));
 assert(rowsOut[2].startsWith('0.500,3000,'));
-assert(rowsOut[2].endsWith(',0.880,0.910,1.800,1.950'));
+assert(rowsOut[2].endsWith(',0.880,0.910,1.800,1.950,,,,,'));
 
 // And the viewer reads it.
 const log = L.parse(text);
@@ -77,4 +77,30 @@ console.log('page: ok (' + Buffer.byteLength(html) + ' bytes)');
   assert(page.includes('16m-'), 'the page should say what the wifi password will be');
   assert(Buffer.byteLength(page) < 6000);
   console.log('setup page: ok (' + Buffer.byteLength(page) + ' bytes)');
+}
+
+// ---- the update page
+{
+  const page = fs.readFileSync(path.join(__dirname, 'update.html'), 'utf8');
+  const js = page.slice(page.indexOf('<script>') + 8, page.lastIndexOf('</script>'));
+  const m3 = { exports: {} };
+  new Function('module', js)(m3);
+  const Update = m3.exports;
+  const image = (mark, first = 0xE9) => { const b = Buffer.alloc(150000, 0x31); b[0] = first; b.write(mark, 5000, 'latin1'); return new Uint8Array(b); };
+  assert.strictEqual(Update.version(image('16M-BOX-FIRMWARE:0.4;')), '0.4');
+  for (const bad of ['', '16M-BOX-FIRMWARE:', '16M-BOX-FIRMWARE:0.4x', '16M-BOX-FIRMWARE:0.4.1;']) assert.strictEqual(Update.version(image(bad)), '', bad);
+  assert.strictEqual(Update.version(image('16M-BOX-FIRMWARE:0.4;', 0x3C)), '');
+  const old = Update.status('0.4|app0|settled|'), trial = Update.status('0.5|app1|trial|'), fresh = Update.status('0.5|app1|settled|');
+  assert.strictEqual(old.refusal, '');
+  assert.strictEqual(Update.status('<html>'), null);
+  assert.strictEqual(Update.outcome(null, 'app1'), '');
+  assert.strictEqual(Update.outcome(trial, 'app1'), '', 'not done until it has settled');
+  assert(/running 0\.5/.test(Update.outcome(fresh, 'app1')));
+  assert(/went back to 0\.4/.test(Update.outcome(old, 'app1')));
+  // The page, the firmware and the checker must agree on the marker.
+  const mark = /MARKER = "([^"]+)"/.exec(fs.readFileSync(path.join(__dirname, '../lib/m16box/m16_update.h'), 'utf8'))[1];
+  assert(js.includes("'" + mark + "'") && fs.readFileSync(path.join(__dirname, '../src/main.cpp'), 'utf8').includes('"' + mark + '" TEXT(FW_MAJOR_)'));
+  const built = path.join(__dirname, '../.pio/build/box/firmware.bin');
+  if (fs.existsSync(built)) { const v = Update.version(new Uint8Array(fs.readFileSync(built))); assert(v, 'the build does not carry its marker'); console.log('update page: the built firmware reads as ' + v); }
+  console.log('update page: ok (' + Buffer.byteLength(page) + ' bytes)');
 }

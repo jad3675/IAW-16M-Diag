@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Update your 16M Box</title>
+<style>
+  body { margin: 0; padding: 16px; font: 16px -apple-system, Helvetica, Arial, sans-serif; background: #14161a; color: #e8e6e1; max-width: 460px; }
+  h1 { font-size: 20px; }
+  input { font: inherit; width: 100%; margin: 12px 0; }
+  button { font: inherit; padding: 12px 18px; border-radius: 8px; border: 0; background: #2f6fde; color: #fff; }
+  button:disabled { background: #444; color: #888; }
+  progress { width: 100%; margin-top: 14px; }
+  p { line-height: 1.45; }
+  #say { color: #f0b429; min-height: 1.4em; }
+  #say.ok { color: #6fcf6f; }
+  a { color: #8ab4f8; }
+  small { color: #9aa0a6; }
+</style>
+</head>
+<body>
+<h1>Update the box</h1>
+<p>Running version <b id="now">?</b></p>
+<p>Choose the new <b>firmware.bin</b>. Have it on this device before you join the box's wifi: there
+is no internet here. Engine off, and leave the power on until this page says it is done.</p>
+<input id="file" type="file" accept=".bin,application/octet-stream">
+<button id="go" disabled>Update</button>
+<progress id="bar" max="1" value="0" hidden></progress>
+<p id="say"></p>
+<p><small>The old firmware stays in the box. If the new one will not start, or loses power before
+it has settled, the box goes back to the old one by itself.</small></p>
+<p><a href="/">Back to the readings</a></p>
+<script>
+var Update = (function () {
+  'use strict';
+  var MARKER = '16M-BOX-FIRMWARE:';
+  /** The version inside a firmware file, or '' if it is not the box's. The box checks again. */
+  function version(bytes) {
+    if (bytes.length < 100000 || bytes[0] !== 0xE9) return '';
+    for (var i = 0; i + MARKER.length < bytes.length; i++) {
+      var k = 0;
+      while (k < MARKER.length && bytes[i + k] === MARKER.charCodeAt(k)) k++;
+      if (k < MARKER.length) continue;
+      var tail = '';
+      for (var j = i + k; j < i + k + 8 && j < bytes.length; j++) tail += String.fromCharCode(bytes[j]);
+      var m = /^(\d+\.\d+);/.exec(tail);
+      if (m) return m[1];
+    }
+    return '';
+  }
+  /** "0.4|app0|settled|": version, slot, whether it has proved itself, why it will not update now. */
+  function status(text) {
+    var f = text.split('|');
+    return f.length === 4 ? { version: f[0], slot: f[1], settled: f[2] === 'settled', refusal: f[3] } : null;
+  }
+  /** After the restart: '' to keep waiting, or what happened. */
+  function outcome(s, slot) {
+    if (!s) return '';
+    if (s.slot !== slot) return 'The new firmware did not start, so the box went back to ' + s.version + '.';
+    return s.settled ? 'Done. The box is running ' + s.version + '.' : '';
+  }
+  return { version: version, status: status, outcome: outcome };
+})();
+
+if (typeof document !== 'undefined') (function () {
+  var el = function (id) { return document.getElementById(id); };
+  var bytes = null, busy = false;
+  function say(text, ok) { el('say').textContent = text; el('say').className = ok ? 'ok' : ''; }
+  function ask() {
+    var stop = new AbortController(), t = setTimeout(function () { stop.abort(); }, 3000);
+    return fetch('/version', { cache: 'no-store', signal: stop.signal })
+      .then(function (r) { return r.text(); }).then(Update.status).finally(function () { clearTimeout(t); });
+  }
+  function fail(why) { busy = false; el('go').disabled = !bytes; el('file').disabled = false; el('bar').hidden = true; say(why); }
+  ask().then(function (s) { if (s) { el('now').textContent = s.version; if (s.refusal) say(s.refusal); } }, function () {});
+
+  el('file').onchange = function () {
+    bytes = null; el('go').disabled = true; say('');
+    var f = this.files[0];
+    if (!f) return;
+    f.arrayBuffer().then(function (b) {
+      var a = new Uint8Array(b), v = Update.version(a);
+      if (!v) return say('That is not firmware for this box.');
+      bytes = a; el('go').disabled = false; say('This file is version ' + v + '.', true);
+    }, function () { say('That file could not be read.'); });
+  };
+
+  el('go').onclick = function () {
+    if (busy || !bytes) return;
+    busy = true; el('go').disabled = true; el('file').disabled = true;
+    ask().then(function (s) { if (s && s.refusal) fail(s.refusal); else send(); }, function () { fail('The box is not answering. Is this device still on its wifi?'); });
+  };
+  function send() {
+    var x = new XMLHttpRequest();
+    el('bar').hidden = false; el('bar').value = 0; say('Sending. Leave the power on.');
+    x.upload.onprogress = function (e) { if (e.lengthComputable) el('bar').value = e.loaded / e.total; };
+    x.onerror = function () { fail('The connection dropped before the box answered. Reload this page to see which version it is running.'); };
+    x.onload = function () {
+      if (x.status !== 200) return fail(x.responseText || 'The box refused the file.');
+      say('Received. The box is restarting. If this device drops off its wifi, join it again.');
+      wait(x.responseText, Date.now());
+    };
+    x.open('POST', '/update');
+    x.setRequestHeader('X-16M-Update', '1');
+    x.send(bytes);
+  }
+  function wait(slot, since) {
+    setTimeout(function () {
+      ask().catch(function () { return null; }).then(function (s) {
+        var what = Update.outcome(s, slot);
+        if (what) { busy = false; el('bar').hidden = true; el('now').textContent = s.version; el('file').disabled = false; return say(what, s.slot === slot); }
+        if (Date.now() - since > 60000) say('Still waiting. Join the box\'s wifi again; this page carries on by itself.');
+        wait(slot, since);
+      });
+    }, 2000);
+  }
+})();
+if (typeof module !== 'undefined') module.exports = Update;
+</script>
+</body>
+</html>

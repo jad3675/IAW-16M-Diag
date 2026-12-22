@@ -30,6 +30,7 @@
   <p>Readings come from the box, which polls the ECU itself. A log saved here opens in the 16M Diag log viewer.
   This page cannot use the phone's GPS or motion sensors, because browsers only give those to pages served
   securely, so logs from it have no road speed or track. Keep the screen awake while recording.</p>
+  <p><a href="/update" style="color:#8ab4f8">Update the box's firmware</a></p>
 </footer>
 <script>
 // Everything that can be tested without a browser hangs off Box, and is loaded by web/page.test.js.
@@ -41,7 +42,8 @@ var Box = (function () {
   // The app's log columns. The ones the box cannot know are left empty.
   var OUT = ['time_s', 'rpm', 'tps_raw', 'tps_deg', 'inj_ms', 'advance_deg', 'water_c', 'air_c', 'baro_mmhg',
     'battery_v', 'fgstat_hex', 'rpm_cell', 'tps_cell', 'gps_kmh', 'rpm_per_kmh', 'gps_lat', 'gps_lon', 'gps_acc_m',
-    'accel_x', 'accel_y', 'accel_z', 'phone_baro_mmhg', 'mix_screw', 'baro_raw', 'lambda_1', 'lambda_2', 'wb1_v', 'wb2_v'];
+    'accel_x', 'accel_y', 'accel_z', 'phone_baro_mmhg', 'mix_screw', 'baro_raw', 'lambda_1', 'lambda_2', 'wb1_v', 'wb2_v',
+    'coil1_dwell_ms', 'coil2_dwell_ms', 'coil1_charge_ms', 'coil2_charge_ms', 'inj_vert_ms'];
   var GAUGES = [
     ['rpm', 'Engine speed', 'rpm', 0], ['tps_deg', 'Throttle', '°', 1], ['inj_ms', 'Injector', 'ms', 2],
     ['advance_deg', 'Advance', '°', 1], ['lambda_1', 'Lambda 1', '', 3], ['lambda_2', 'Lambda 2', '', 3],
