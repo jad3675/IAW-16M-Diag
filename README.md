@@ -267,8 +267,10 @@ itself and sends the results to the phone over Bluetooth. Tap **Box** instead of
 also log one or two wideband controllers beside the ECU's values, serve a web page to a phone
 with no app, and feed an AiM logger.
 
-It has been designed, written and tested against the simulated ECU, the app included. **Nobody
-has run one yet**, so everything about it on real hardware is unknown. Wiring diagram, parts
+**The box has run on a bike**, the owner's 916, on 2026-12-23: it found the ECU and its own wifi page
+showed live readings with the engine running. This app's Bluetooth link to it has only been tested
+against the simulated ECU so far. From box firmware 0.7 that page does most of what this app does,
+on any phone, apart from what needs the phone's sensors. Wiring diagram, parts
 list, circuit board, firmware and the list of unknowns are in its own repo,
 [IAW-16M-Box](https://github.com/jad3675/IAW-16M-Box).
 
