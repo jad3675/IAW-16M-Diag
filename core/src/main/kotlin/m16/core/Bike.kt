@@ -24,7 +24,8 @@ package m16.core
  * codes on an ECU, and it agrees with the one 1.5M chip read here, a stock 2000 Monster 900 i.e.
  * (the later "A8" 1.5M): its request table has those test codes and no others apart from 8Dh,
  * each handler does what the 1.6M's test of that name does, engine speed goes through the same
- * arithmetic, and the throttle sensor table is the 1.6M's. Unlike the 1.6M this ECU can be told
+ * arithmetic, and the throttle sensor table is the 1.6M's. Run in an emulator it sends the 1.6M's
+ * wake-up bytes, takes the same handshake, and acknowledges each test. Unlike the 1.6M this ECU can be told
  * apart on the wire, since its part number is its own: see [mismatch]. The earlier "A0" 1.5M of
  * 1998 and 1999 has not been read.
  */

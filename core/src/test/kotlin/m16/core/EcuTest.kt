@@ -763,6 +763,17 @@ class EcuTest {
             assertEquals(TestOutcome.PASSED, ecu.runTest(ActuatorTest.INJECTOR_HORIZ, {}, { false }))
             assertEquals(listOf(0x83, 0x85, 0x86), sim.testsStarted.toList())
 
+            // a whole session on it: the chip's name in the spare slots is not taken for an extension,
+            // and nothing the app asks for is one of the requests a 1.5M does not answer
+            val bike15 = SimEcu(lineEcho = true); bike15.is15M = true; bike15.engineRunning = true; bike15.powerOn()
+            val lines = mutableListOf<String>()
+            val s = CableSession(bike15) { lines += it }
+            s.connect(5_000, {})
+            assertFalse(s.detectExtensions())
+            repeat(40) { assertTrue(s.next().data.rpm > 0) }
+            assertTrue(s.readFaults().current.isEmpty())
+            assertTrue(lines.none { it.contains("no reply", ignoreCase = true) || it.contains("timeout", ignoreCase = true) }, lines.joinToString("\n"))
+
             // the same ECU spoken to as a 1.6M would get 84h, which is not clear faults there
             Bike.current = Bike.DUCATI_TWIN
             assertEquals(sixteen, ActuatorTest.entries.associateWith { it.code })

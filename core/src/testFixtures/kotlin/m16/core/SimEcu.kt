@@ -47,6 +47,9 @@ class SimEcu(
     @Volatile var coilMultiplier = intArrayOf(0xA0, 0xA8)
     @Volatile var dwellBase = 39
     private val lastAnswered: Int get() = if (coilPatch) Var.LAST_VALID else Var.LAST_STOCK
+
+    /** A 1.5M has no entry for 0Ch to 0Eh or for 29h and 2Ah, and says nothing when asked: seen in an emulated Monster 900 i.e. chip. */
+    private fun answers(code: Int) = !is15M || (code !in 0x0C..0x0E && code != 0x29 && code != 0x2A)
     /** A chip with version 3 of the extension, which streams (see [Stream]). Implies [coilPatch]. */
     @Volatile var streamPatch = false
         set(v) { field = v; if (v) coilPatch = true }
@@ -165,8 +168,9 @@ class SimEcu(
             Var.SAVED_SENSOR_SIGN -> savedSensorSign
             // a 1.5M holds ten characters of part number and then its chip's name
             in Var.PART_NO_FIRST..Var.PART_NO_LAST -> (if (is15M) "6160051100D" else partNo.padEnd(11))[code - Var.PART_NO_FIRST].code
-            // the nine spare requests: one and the same byte from a stock chip, the screw from a patched one
-            in Var.SCREW..Var.SCREW_OFF -> if (!screwPatch && !coilPatch) 0x00 else when (code) {
+            // the nine spare requests: one and the same byte from a stock chip, the screw from a patched one.
+            // On a 1.5M the first seven carry the rest of the chip's name.
+            in Var.SCREW..Var.SCREW_OFF -> if (is15M) "9903F26  "[code - Var.SCREW].code else if (!screwPatch && !coilPatch) 0x00 else when (code) {
                 Var.SCREW -> screw
                 Var.SCREW_KNEE_HI -> 0x20
                 Var.SCREW_AT_KEY_ON -> screwAtKeyOn
@@ -319,7 +323,7 @@ class SimEcu(
                 testEndsAt = now() + ms(testDurationMs(b))
                 return
             }
-            if (b in 1..lastAnswered) ecuSend(variable(b))
+            if (b in 1..lastAnswered && answers(b)) ecuSend(variable(b))
             return
         }
         if (b == 0xAA) {
@@ -329,7 +333,7 @@ class SimEcu(
             testCode = 0
             return
         }
-        if (b in 1..lastAnswered) ecuSend(variable(b))
+        if (b in 1..lastAnswered && answers(b)) ecuSend(variable(b))
     }
 
     // -------------------------------------------------------------- Transport

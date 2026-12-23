@@ -60,6 +60,11 @@ What it rests on:
 - In that chip engine speed goes through the same arithmetic as on a 1.6M and the throttle sensor
   table is the same table, so readings are scaled the same way. The map grid on offer is that
   chip's, 1,000 to 8,400 rpm.
+- Run in an emulator, that chip sends the 1.6M's six wake-up bytes, takes the same handshake and
+  answers at the same speed. It answers every request the app makes. It has no entry for 0Ch to
+  0Eh, 29h or 2Ah and stays silent when asked for them; the app never asks. Test mode works as on
+  the 1.6M, each of the seven tests is acknowledged and drives an output of its own, and 84h and
+  8Eh are not acknowledged and do nothing.
 - Unlike the MVs, a 1.5M can be told apart: it reports its own part number (6160051100 on the chip
   read, against 61600272013 on every 1.6M seen). If the number the ECU reports belongs to the
   other kind than the one chosen, the app says so in red under the connect buttons and in the log.
