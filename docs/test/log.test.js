@@ -4,6 +4,15 @@ const fs = require('fs');
 const path = require('path');
 const L = require('../log.js');
 
+// The viewer's grids are the app's. A ride must land in the same cells in both.
+const kt = fs.readFileSync(path.join(__dirname, '../../core/src/main/kotlin/m16/core/MapGrid.kt'), 'utf8');
+for (const name of Object.keys(L.GRIDS)) {
+  const m = new RegExp('label = "' + name + '",\\s*rpmAxis = intArrayOf\\(([^)]+)\\),\\s*tpsAxisWords = intArrayOf\\(([^)]+)\\)').exec(kt);
+  assert(m, 'the app has no grid called ' + name);
+  assert.deepStrictEqual(L.GRIDS[name].rpm, m[1].split(',').map(Number), name + ' engine speed');
+  assert.deepStrictEqual(L.GRIDS[name].deg.map((d) => Math.round(d * 409.6)), m[2].split(',').map(Number), name + ' throttle');
+}
+
 const log = L.parse(fs.readFileSync(path.join(__dirname, 'ride-fixture.csv'), 'utf8'));
 assert(log && log.n > 5000, 'fixture ride should parse');
 

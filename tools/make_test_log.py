@@ -14,9 +14,9 @@ from pathlib import Path
 HEADER = ("time_s,rpm,tps_raw,tps_deg,inj_ms,advance_deg,water_c,air_c,baro_mmhg,battery_v,"
           "fgstat_hex,rpm_cell,tps_cell,gps_kmh,rpm_per_kmh,gps_lat,gps_lon,gps_acc_m,accel_x,accel_y,accel_z,phone_baro_mmhg")
 
-# 916 fuel map breakpoints, as in the app
-RPM_AXIS = [1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 7000, 7800, 8600, 9500, 10500]
-TPS_AXIS_DEG = [1.1, 2.0, 2.6, 3.2, 4.5, 6.5, 9.5, 12.5, 17.5, 21.5, 26.5, 29.5, 33.0, 42.4, 57.4, 78.9]
+# 916 fuel map breakpoints, from MapGrid.kt, which has them from a chip image
+RPM_AXIS = [1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5500, 6000, 7000, 8000, 9000, 10000, 10500]
+TPS_AXIS_DEG = [w / 409.6 for w in (450, 818, 1063, 1309, 1841, 2659, 3886, 5113, 7158, 8794, 10839, 12066, 13497, 17383, 23518, 32311)]
 
 RPM_PER_KMH = [98.0, 71.0, 57.0, 48.5, 43.0, 39.5]      # engine speed per km/h in each gear
 SAMPLE_HZ = 15.0
