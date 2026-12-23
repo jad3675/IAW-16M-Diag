@@ -337,6 +337,14 @@ own key, create `keystore.properties` in the project root (it is git-ignored):
 
 Keep the same key across releases, or users will have to uninstall before updating.
 
+### Running a chip image
+
+`tools/emu` is a 68HC11 emulator with enough of the ECU around it to boot a chip image and hold a
+diagnostic conversation with it: wake-up bytes, handshake, every request, and the actuator tests.
+It runs 1.6M images (Ducati and MV Agusta) and 1.5M images, and is how what the app assumes about
+ECUs nobody here owns was checked. Plain Python, no chip image included: see
+[tools/emu/README.md](tools/emu/README.md).
+
 ### Tests
 
 - `:core:test` covers the protocol against a simulated ECU: handshake with and without line echo,

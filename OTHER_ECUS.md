@@ -9,8 +9,10 @@ applies.
 
 The 1.6M also ran the MV Agusta fours of the time: the F4 750, the Brutale 750 and 910, and the
 first F4 1000s (later ones have a different ECU, which this app cannot talk to). It has to be a setting:
-both MV chips read so far give the same wake-up bytes and the same part number as a 916, so
-nothing on the wire says which engine the ECU is on. A new install is a 1.6M Ducati, and for a
+both MV chips read so far send the same wake-up bytes as a 916, and the part number they report
+(61600272013) is one that at least one Ducati chip carries too, so nothing on the wire says for
+certain which engine the ECU is on. Ducati 1.6M chips are no help either: some report 6160043100,
+some that same 61600272013, and many tuned ones report blanks or the tuner's name. A new install is a 1.6M Ducati, and for a
 Ducati nothing changes.
 
 What the MV setting is built on is a reading of two chips, an F4 750 race chip and a Brutale 910 R
@@ -65,10 +67,12 @@ What it rests on:
   0Eh, 29h or 2Ah and stays silent when asked for them; the app never asks. Test mode works as on
   the 1.6M, each of the seven tests is acknowledged and drives an output of its own, and 84h and
   8Eh are not acknowledged and do nothing.
-- Unlike the MVs, a 1.5M can be told apart: it reports its own part number (6160051100 on the chip
-  read, against 61600272013 on every 1.6M seen). If the number the ECU reports belongs to the
-  other kind than the one chosen, the app says so in red under the connect buttons and in the log.
-  It does not switch by itself, and it does not block the tests.
+- Unlike the MVs, a 1.5M can be told apart: it reports its own part number, 6160051100 on the chip
+  read, which none of some thirty 1.6M images looked at carries. If the ECU reports that number
+  while the app is set to anything else, or a known 1.6M number (61600272013 or 6160043100) while
+  the app is set to 1.5M, the app says so in red under the connect buttons and in the log. It
+  does not switch by itself, and it does not block the tests. A chip that reports blanks or a
+  tuner's name cannot be checked this way.
 
 Not known or not done: nothing has been tried on a bike from this app; the earlier "A0" 1.5M of
 1998 and 1999 has not been read and may differ; the throttle setup figures are hidden; and the

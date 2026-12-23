@@ -2,8 +2,9 @@ package m16.core
 
 /**
  * Which engine the 1.6M is bolted to. The ECU talks the same way on all of them: the same wake-up
- * bytes, the same part number, the same request codes and the same test codes, so nothing on the
- * wire says which bike it is and the choice is the rider's. What changes is what the answers
+ * bytes, the same request codes and the same test codes, and a part number that proves nothing
+ * (the MV chips report one that a Ducati chip also carries, and tuned chips report blanks), so
+ * nothing on the wire says for certain which bike it is and the choice is the rider's. What changes is what the answers
  * mean: which injector a time belongs to, what a test fires, what a sensor is called, and where
  * the map breakpoints sit.
  *
@@ -104,8 +105,12 @@ enum class Bike(
         /** The bike in use. Like [MapGrid.tables], one setting for the whole app. */
         @Volatile var current: Bike = DUCATI_TWIN
 
-        /** Every 1.6M seen, Ducati or MV, reports 61600272013. The one 1.5M chip read reports 6160051100. */
-        private const val PART_16M = "616002720"
+        /**
+         * Part numbers seen in 1.6M chips: 61600272013 (both MV chips and one Ducati), 6160043100
+         * (stock 916 and others); the rest are blank, zeros or a tuner's name. The one 1.5M chip
+         * read reports 6160051100, which no 1.6M image seen carries.
+         */
+        private val PARTS_16M = listOf("616002720", "61600431")
         private const val PART_15M = "61600511"
 
         /**
@@ -118,7 +123,7 @@ enum class Bike(
             partNumber.startsWith(PART_15M) && chosen != DUCATI_15M ->
                 "This ECU reports a 1.5M part number, but the app is set up for ${chosen.label}. " +
                     "Do not run tests: disconnect and choose Ducati 1.5M in Settings first, because the test codes differ."
-            partNumber.startsWith(PART_16M) && chosen == DUCATI_15M ->
+            PARTS_16M.any { partNumber.startsWith(it) } && chosen == DUCATI_15M ->
                 "This ECU reports a 1.6M part number, but the app is set up for Ducati 1.5M. " +
                     "Do not run tests: disconnect and choose the right ECU in Settings first, because the test codes differ."
             else -> null

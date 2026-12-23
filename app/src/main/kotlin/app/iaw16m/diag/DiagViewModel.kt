@@ -820,7 +820,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                     val bike = _ui.value.bike
                     val pn = read.take(bike.partNumberLength)
                     log("ECU part number: $pn")
-                    log("Set up for ${bike.label}. A 1.6M reports the same part number on a Ducati and on an MV, so that much is the setting, not something the ECU said")
+                    log("Set up for ${bike.label}. That is the setting, not something the ECU said: a 1.6M's part number does not say what it is bolted to")
                     // The 1.5M does give itself away, and it takes different test codes, so say so loudly.
                     val wrong = Bike.mismatch(read, bike)
                     if (wrong != null) log(wrong)
@@ -990,7 +990,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.18.0"
+    const val VERSION = "0.18.1"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"

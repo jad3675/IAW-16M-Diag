@@ -15,3 +15,7 @@ keystore/
 *.keystore
 keystore.properties
 
+
+# python
+__pycache__/
+*.pyc

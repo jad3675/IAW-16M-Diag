@@ -754,6 +754,8 @@ class EcuTest {
             assertTrue(Bike.mismatch(pn, Bike.DUCATI_TWIN)!!.contains("1.5M part number"))
             assertTrue(Bike.mismatch(pn, Bike.MV_750)!!.contains("Do not run tests"))
             assertTrue(Bike.mismatch("61600272013", Bike.DUCATI_15M)!!.contains("1.6M part number"))
+            assertTrue(Bike.mismatch("6160043100.", Bike.DUCATI_15M)!!.contains("1.6M part number"))       // a stock 916
+            assertNull(Bike.mismatch("...........", Bike.DUCATI_15M)); assertNull(Bike.mismatch("_UM999X ...", Bike.DUCATI_15M))   // blank or a tuner's
             assertNull(Bike.mismatch("61600272013", Bike.DUCATI_TWIN)); assertNull(Bike.mismatch("61600272013", Bike.MV_750))
             assertNull(Bike.mismatch("something else", Bike.DUCATI_TWIN)); assertNull(Bike.mismatch("", Bike.DUCATI_15M))
             assertEquals(8400, Bike.DUCATI_15M.presets.single().rpmAxis.last())
