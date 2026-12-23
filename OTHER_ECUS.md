@@ -43,16 +43,29 @@ are what would settle these.
 
 ## Ducati 1.5M
 
-The 1.5M ran the two-valve Ducatis of the same years (750 and 900 SS i.e. and relatives). It wakes
-up and answers reading requests the way a 1.6M does, but six of its eight actuator test codes are
-different: the coils, clear faults and the tachometer each sit one lower, and the horizontal
-injector moves to 86h. A 1.6M code sent to a 1.5M therefore runs some other test; 84h, which
-clears faults on a 1.6M, opens the canister purge valve on a 1.5M. Choosing **Ducati 1.5M** in
-Settings makes the app send the 1.5M codes. This is the one setting that changes what is sent.
+The 1.5M ran the two-valve injected Ducatis of the same years: the 750 and 900 SS i.e. and the
+Monster 900 i.e. (The ST2 has the 1.6M.) It answers reading requests the way a 1.6M does, but six
+of its eight actuator test codes are different: the coils, clear faults and the tachometer each
+sit one lower, and the horizontal injector moves to 86h. A 1.6M code sent to a 1.5M therefore runs
+some other test. Choosing **Ducati 1.5M** in Settings makes the app send the 1.5M codes. This is
+the one setting that changes what is sent.
 
-The code table is from the author of ScanM16 and ScanM5x, who has run the 1.5M codes on an ECU.
-Nothing about the 1.5M has been read from a chip or tried from this app, so: readings are scaled
-as on a 1.6M and may be off, the map grid on offer is a 1.6M one and its cells are not the bike's,
-the throttle setup figures are hidden, and the 1.5M's software mixture trim (it has no screw) is
-not read or set. Through the daughter box the tachometer test is refused, because the box only
-passes the 1.6M's test codes.
+What it rests on:
+
+- The code table is from the author of ScanM16 and ScanM5x, who has run the 1.5M codes on an ECU.
+- It agrees with the one 1.5M chip read here, a stock 2000 Monster 900 i.e. (the later "A8"
+  version). That chip's request table has exactly those test codes, plus 8Dh for its mixture trim
+  mode, and each handler does what the 1.6M's test of the same name does. It has no 84h, which the
+  table gives as the canister purge valve, and no 8Eh.
+- In that chip engine speed goes through the same arithmetic as on a 1.6M and the throttle sensor
+  table is the same table, so readings are scaled the same way. The map grid on offer is that
+  chip's, 1,000 to 8,400 rpm.
+- Unlike the MVs, a 1.5M can be told apart: it reports its own part number (6160051100 on the chip
+  read, against 61600272013 on every 1.6M seen). If the number the ECU reports belongs to the
+  other kind than the one chosen, the app says so in red under the connect buttons and in the log.
+  It does not switch by itself, and it does not block the tests.
+
+Not known or not done: nothing has been tried on a bike from this app; the earlier "A0" 1.5M of
+1998 and 1999 has not been read and may differ; the throttle setup figures are hidden; and the
+1.5M's software mixture trim (it has no screw) is not read or set. Through the daughter box the
+tachometer test is refused, because the box only passes the 1.6M's test codes.

@@ -163,7 +163,8 @@ class SimEcu(
             Var.SAVED_SENSOR_ERR -> savedSensorErr
             Var.SAVED_OUTPUT_ERR -> savedOutputErr
             Var.SAVED_SENSOR_SIGN -> savedSensorSign
-            in Var.PART_NO_FIRST..Var.PART_NO_LAST -> partNo.padEnd(11)[code - Var.PART_NO_FIRST].code
+            // a 1.5M holds ten characters of part number and then its chip's name
+            in Var.PART_NO_FIRST..Var.PART_NO_LAST -> (if (is15M) "6160051100D" else partNo.padEnd(11))[code - Var.PART_NO_FIRST].code
             // the nine spare requests: one and the same byte from a stock chip, the screw from a patched one
             in Var.SCREW..Var.SCREW_OFF -> if (!screwPatch && !coilPatch) 0x00 else when (code) {
                 Var.SCREW -> screw

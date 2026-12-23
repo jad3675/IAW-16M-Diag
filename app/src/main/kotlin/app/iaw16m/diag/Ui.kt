@@ -237,6 +237,12 @@ private fun ConnectionBar(ui: Ui, vm: DiagViewModel, onConnectBox: () -> Unit, o
                     Text(it, color = Amber, fontSize = 13.sp)
                 }
             }
+            ui.ecuWarning?.let {
+                if (ui.conn != Conn.DISCONNECTED) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(it, color = Red, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
 }

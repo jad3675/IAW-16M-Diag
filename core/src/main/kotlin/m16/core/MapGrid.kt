@@ -95,6 +95,14 @@ class MapTables(
             tpsLookup = defaultLookup(),
         )
 
+        /** Fuel map breakpoints of a 2000 Monster 900 i.e. with the 1.5M, from one stock chip. Same throttle sensor table as the 1.6M. */
+        val PRESET_M900IE = MapTables(
+            source = null, label = "M900 i.e.",
+            rpmAxis = intArrayOf(1000, 1200, 1500, 2000, 2500, 3000, 3500, 3800, 4100, 4600, 5000, 5700, 6200, 6800, 7400, 8400),
+            tpsAxisWords = intArrayOf(1055, 1309, 1636, 2045, 2454, 2945, 3886, 4908, 6340, 7976, 10225, 13088, 16360, 19632, 24540, 32720),
+            tpsLookup = defaultLookup(),
+        )
+
         /** The Ducati grids. Which grids are on offer depends on the bike: see [Bike.presets]. */
         val PRESETS = listOf(PRESET_916, PRESET_748, PRESET_996)
         val DEFAULT = PRESET_916

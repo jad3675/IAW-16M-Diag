@@ -18,10 +18,15 @@ package m16.core
  * bike: which cylinders each injector output and each coil serve, and the scale of the air
  * pressure reading.
  *
- * The 1.5M entry (Ducati 750 and 900 SS i.e. and relatives) is the one place where what is sent
- * differs: the handshake and the reading requests are the 1.6M's, but six of the eight test
- * codes are different, see [testCode]. That table is from the author of ScanM16, who has run the
- * 1.5M codes on an ECU; nothing about the 1.5M has been read from a chip here.
+ * The 1.5M entry (Ducati 750 and 900 SS i.e., Monster 900 i.e.) is the one place where what is
+ * sent differs: the reading requests are the 1.6M's, but six of the eight test codes are
+ * different, see [testCode]. That table is from the author of ScanM16, who has run the 1.5M
+ * codes on an ECU, and it agrees with the one 1.5M chip read here, a stock 2000 Monster 900 i.e.
+ * (the later "A8" 1.5M): its request table has those test codes and no others apart from 8Dh,
+ * each handler does what the 1.6M's test of that name does, engine speed goes through the same
+ * arithmetic, and the throttle sensor table is the 1.6M's. Unlike the 1.6M this ECU can be told
+ * apart on the wire, since its part number is its own: see [mismatch]. The earlier "A0" 1.5M of
+ * 1998 and 1999 has not been read.
  */
 enum class Bike(
     val id: String,
@@ -45,17 +50,19 @@ enum class Bike(
         presets = listOf(MapTables.PRESET_F4_750, MapTables.PRESET_BRUTALE_910),
     ),
     DUCATI_15M(
-        "ducati15m", "Ducati 1.5M", "750 and 900 SS i.e. and the other Ducatis with the 1.5M. Test codes from ScanM16's author; no 1.5M chip has been read, " +
-            "so the map grid is a 1.6M one and the cells it shows are not this bike's",
+        "ducati15m", "Ducati 1.5M", "750 and 900 SS i.e. and Monster 900 i.e. Checked against one stock Monster chip, not yet tried on a bike",
         injectorOf = "horizontal cylinder", throttleSetup = false,
-        presets = listOf(MapTables.PRESET_916),
+        presets = listOf(MapTables.PRESET_M900IE),
     );
+
+    /** How many characters of part number the ECU holds. The 1.5M has ten, and its chip's name follows them. */
+    val partNumberLength: Int get() = if (this == DUCATI_15M) 10 else 11
 
     /**
      * The code that starts a test on this ECU, or null where it is the 1.6M's. On the 1.5M the
      * coils, clear faults and tachometer each sit one lower and the horizontal injector moves to
-     * 86h, so a 1.6M code sent to a 1.5M runs a different test: 84h, which clears faults on a
-     * 1.6M, opens the canister purge valve on a 1.5M.
+     * 86h, so a 1.6M code sent to a 1.5M runs a different test. 84h, which clears faults on a
+     * 1.6M, is the canister purge valve in the ScanM16 table; the Monster chip read has no 84h.
      */
     fun testCode(test: ActuatorTest): Int? = if (this != DUCATI_15M) null else when (test) {
         ActuatorTest.FUEL_PUMP -> 0x80
@@ -95,6 +102,26 @@ enum class Bike(
     companion object {
         /** The bike in use. Like [MapGrid.tables], one setting for the whole app. */
         @Volatile var current: Bike = DUCATI_TWIN
+
+        /** Every 1.6M seen, Ducati or MV, reports 61600272013. The one 1.5M chip read reports 6160051100. */
+        private const val PART_16M = "616002720"
+        private const val PART_15M = "61600511"
+
+        /**
+         * What to tell the rider when the part number the ECU reports belongs to the other kind of
+         * ECU than the one chosen, or null when it does not or cannot be told. It matters because
+         * the two take different test codes. Only numbers actually seen are recognised, so an
+         * unknown number says nothing.
+         */
+        fun mismatch(partNumber: String, chosen: Bike): String? = when {
+            partNumber.startsWith(PART_15M) && chosen != DUCATI_15M ->
+                "This ECU reports a 1.5M part number, but the app is set up for ${chosen.label}. " +
+                    "Do not run tests: disconnect and choose Ducati 1.5M in Settings first, because the test codes differ."
+            partNumber.startsWith(PART_16M) && chosen == DUCATI_15M ->
+                "This ECU reports a 1.6M part number, but the app is set up for Ducati 1.5M. " +
+                    "Do not run tests: disconnect and choose the right ECU in Settings first, because the test codes differ."
+            else -> null
+        }
 
         fun of(id: String?): Bike = entries.firstOrNull { it.id == id } ?: DUCATI_TWIN
     }

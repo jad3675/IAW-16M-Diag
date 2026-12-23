@@ -77,6 +77,8 @@ data class Ui(
     val status: String = "Not connected",
     val adapter: String? = null,
     val adapterWarning: String? = null,
+    /** Set when the ECU's part number says it is not the kind of ECU the app is set up for. */
+    val ecuWarning: String? = null,
     val live: LiveData? = null,
     val pollHz: Double = 0.0,
     /** Samples are coming from the ECU's own stream rather than from requests. */
@@ -814,10 +816,15 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 session.connect(120_000, { s -> setStatus(s) }, { stop })
                 _ui.update { it.copy(echo = session.echo, wakeCode = session.wakeCode?.hex()) }
-                runCatching { session.readPartNumber() }.onSuccess { pn ->
+                runCatching { session.readPartNumber() }.onSuccess { read ->
+                    val bike = _ui.value.bike
+                    val pn = read.take(bike.partNumberLength)
                     log("ECU part number: $pn")
-                    log("Bike: ${_ui.value.bike.label}. The ECU gives the same part number and wake-up bytes on every bike, so this is the setting, not something it reported")
-                    _ui.update { it.copy(partNo = pn) }
+                    log("Set up for ${bike.label}. A 1.6M reports the same part number on a Ducati and on an MV, so that much is the setting, not something the ECU said")
+                    // The 1.5M does give itself away, and it takes different test codes, so say so loudly.
+                    val wrong = Bike.mismatch(read, bike)
+                    if (wrong != null) log(wrong)
+                    _ui.update { it.copy(partNo = pn, ecuWarning = wrong) }
                 }
                 runCatching { session.readFaults() }.onSuccess { f -> _ui.update { it.copy(faults = f) } }
                 runCatching { session.detectExtensions() }
@@ -983,7 +990,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.17.2"
+    const val VERSION = "0.18.0"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"
