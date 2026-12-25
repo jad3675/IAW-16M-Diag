@@ -39,11 +39,17 @@ enum class Bike(
     /** Whether the throttle sensor setting figures in the app apply. They are Ducati's. */
     val throttleSetup: Boolean,
     val presets: List<MapTables>,
+    /**
+     * The gearbox that goes with each of [presets], where one is known. It seeds the gear
+     * reading; without one the gears are learned from the ride alone.
+     */
+    val gearboxes: List<Gearbox?> = presets.map { null },
 ) {
     DUCATI_TWIN(
         "ducati", "Ducati 1.6M", "748, 916, 996, ST4 and the other Ducatis with the 1.6M",
         injectorOf = "horizontal cylinder", throttleSetup = true,
         presets = listOf(MapTables.PRESET_916, MapTables.PRESET_748, MapTables.PRESET_996),
+        gearboxes = listOf(Gearbox.D916, Gearbox.D748, Gearbox.D996),
     ),
     MV_750(
         // the id is from when only the 750 chip had been read; it stays so a saved choice still loads

@@ -109,6 +109,12 @@ data class Ui(
     val preset: Int = 0,
     /** Which bike the ECU is on. Nothing the ECU sends says, so it is a setting. */
     val bike: Bike = Bike.DUCATI_TWIN,
+    /** While recording: the gear worked out from engine speed and GPS speed, or null when there is no saying. */
+    val gear: Int? = null,
+    /** Front and rear sprocket teeth, for bikes whose gearbox the app knows. Null where the gears are only learned. */
+    val sprockets: Pair<Int, Int>? = null,
+    /** Engine speed per km/h in each gear as learned from riding, first gear first. Null until some has been. */
+    val gearsLearned: List<Double>? = null,
     /** Mean injector time (ms) and spark advance (degrees) measured in each cell; NaN where not visited. */
     val injMeans: FloatArray? = null,
     val advMeans: FloatArray? = null,
@@ -165,6 +171,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         var lastFlush = t0
         var lastRow = t0
         val screen = m16.core.ScreenOffTally()
+        var gears: m16.core.GearTracker? = null
     }
 
     // Everything the init block below touches has to be declared above it: Kotlin runs
@@ -479,7 +486,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 val out = f.bufferedWriter()
                 out.write(CsvLog.HEADER)
                 out.newLine()
-                rec = Rec(f, out, System.nanoTime())
+                rec = Rec(f, out, System.nanoTime()).also { it.gears = m16.core.GearTracker(m16.core.GearModel(gearSeeds())) }
             }
         } catch (e: Exception) {
             val msg = "Could not create the log file: ${e.message}"
@@ -507,13 +514,14 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
             r
         }
         sensors.stop()
+        done.gears?.model?.let(::keepGears)
         val app = getApplication<Application>()
         runCatching { app.stopService(Intent(app, LogService::class.java)) }
         log("Recording stopped: ${done.file.name}, ${done.rows} rows")
         val screenOff = done.screen.verdict(System.nanoTime())
         if (screenOff != null) log(screenOff)
         refreshLogs()
-        _ui.update { it.copy(rec = null, gps = null, notice = "Saved ${done.file.name}, ${done.rows} rows" + (screenOff?.let { s -> ". $s" } ?: "")) }
+        _ui.update { it.copy(rec = null, gps = null, gear = null, notice = "Saved ${done.file.name}, ${done.rows} rows" + (screenOff?.let { s -> ". $s" } ?: "")) }
     }
 
     /** Called from the session thread for every sample. */
@@ -528,7 +536,14 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 r.lastRow = now
                 r.screen.row(now, phone)
-                r.out.write(CsvLog.row((now - r.t0) / 1e9, d, phone))
+                val t = (now - r.t0) / 1e9
+                val gears = r.gears
+                if (gears != null) {
+                    gears.sample(t, d.rpm)
+                    phone.speedKmh?.let { gears.fix(t - (phone.fixAgeS ?: 0.0), it) }
+                }
+                gearNow = gears?.gear
+                r.out.write(CsvLog.row(t, d, phone, gearNow))
                 r.out.newLine()
                 r.rows++
                 if (now - r.lastFlush > 1_000_000_000L) {
@@ -544,6 +559,56 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
             log("Log write failed: $failed")
             stopRecording()
         }
+    }
+
+    // ------------------------------------------------------------------ gear
+
+    @Volatile private var gearNow: Int? = null
+
+    private fun gearbox(): m16.core.Gearbox? = _ui.value.let { it.bike.gearboxes.getOrNull(it.preset) }
+    private fun gearKey(): String = _ui.value.let { "${it.bike.id}.${it.preset}" }
+
+    private fun sprocketsOf(box: m16.core.Gearbox?): Pair<Int, Int>? = box?.let {
+        prefs.getInt("gear.front.${gearKey()}", it.front).coerceIn(SPROCKET_FRONT) to
+            prefs.getInt("gear.rear.${gearKey()}", it.rear).coerceIn(SPROCKET_REAR)
+    }
+
+    private fun learnedGears(): List<Double>? =
+        prefs.getString("gear.learned.${gearKey()}", null)?.split(',')?.mapNotNull { it.toDoubleOrNull() }
+            ?.takeIf { it.size in 2..m16.core.GearModel.MAX_GEARS && it.all { r -> r > 0 } }
+
+    /** What a new recording starts from: what earlier rides showed, else the gearbox on paper, else nothing. */
+    private fun gearSeeds(): List<Double>? = learnedGears() ?: gearbox()?.let { box ->
+        val (front, rear) = sprocketsOf(box)!!
+        box.ratios(front, rear)
+    }
+
+    /**
+     * Keeps what a ride showed for the next one. A ride that started from nothing only counts once
+     * it has found a full set, or the next would be held to the three gears a trip to the shops used.
+     */
+    private fun keepGears(model: m16.core.GearModel) {
+        if (model.total < 30) return
+        val ratios = model.solve()
+        if (gearSeeds() == null && ratios.size < m16.core.GearModel.MAX_GEARS) return
+        prefs.edit().putString("gear.learned.${gearKey()}", ratios.joinToString(",") { "%.2f".format(Locale.US, it) }).apply()
+        log("Gears from this ride, rpm per km/h: " + ratios.joinToString(", ") { "%.1f".format(Locale.US, it) })
+        refreshGears()
+    }
+
+    private fun refreshGears() = _ui.update { it.copy(sprockets = sprocketsOf(gearbox()), gearsLearned = learnedGears()) }
+
+    /** Sprocket teeth. Changing them throws away what was learned, which belonged to the old ones. */
+    fun setSprockets(front: Int, rear: Int) {
+        if (gearbox() == null) return
+        prefs.edit().putInt("gear.front.${gearKey()}", front.coerceIn(SPROCKET_FRONT))
+            .putInt("gear.rear.${gearKey()}", rear.coerceIn(SPROCKET_REAR)).remove("gear.learned.${gearKey()}").apply()
+        refreshGears()
+    }
+
+    fun forgetGears() {
+        prefs.edit().remove("gear.learned.${gearKey()}").apply()
+        refreshGears()
     }
 
     private fun recSnapshot(now: Long): RecUi? = synchronized(recLock) {
@@ -687,6 +752,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         val n = i.coerceIn(0, bike.presets.size - 1)
         prefs.edit().putInt(presetKey(bike), n).apply()
         _ui.update { it.copy(preset = n) }
+        refreshGears()
         if (_ui.value.chip == null) useTables(bike.presets[n])
     }
 
@@ -704,6 +770,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         val n = prefs.getInt(presetKey(bike), 0).coerceIn(0, bike.presets.size - 1)
         // faults already read were named for the other bike
         _ui.update { it.copy(bike = bike, preset = n, faults = null) }
+        refreshGears()
         if (_ui.value.chip == null) useTables(bike.presets[n])
         log("Bike: ${bike.label} (${bike.detail})")
     }
@@ -714,6 +781,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
         val n = prefs.getInt(presetKey(bike), 0).coerceIn(0, bike.presets.size - 1)
         val idle = prefs.getInt("idleModel", 0).coerceIn(0, Throttle.idleTargets.size - 1)
         _ui.update { it.copy(bike = bike, preset = n, idleModel = idle) }
+        refreshGears()
         MapGrid.tables = bike.presets[n]
         runCatching {
             if (!chipFile().exists()) return
@@ -807,7 +875,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                 heat = it.heat, logs = it.logs, track = it.track, chip = it.chip, preset = it.preset, bike = it.bike,
                 injMeans = it.injMeans, advMeans = it.advMeans, lam1Means = it.lam1Means, lam2Means = it.lam2Means, surface = it.surface,
                 compareFirst = it.compareFirst, compare = it.compare, throttle = it.throttle, idleModel = it.idleModel,
-                hasPhoneBaro = it.hasPhoneBaro, update = it.update)
+                hasPhoneBaro = it.hasPhoneBaro, update = it.update, sprockets = it.sprockets, gearsLearned = it.gearsLearned)
         }
         log("16M Diag ${BuildInfo.VERSION}")
         log("Adapter: ${session.description}")
@@ -897,7 +965,7 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
                             val lam1 = if (d.lambda1 != null || _ui.value.lam1Means != null) lam1Means.snapshot() else null
                             val lam2 = if (d.lambda2 != null || _ui.value.lam2Means != null) lam2Means.snapshot() else null
                             _ui.update {
-                                val base = it.copy(pollHz = rate, streaming = session.streaming, rec = recNow, gps = gps, heat = heat, cell = cell,
+                                val base = it.copy(pollHz = rate, streaming = session.streaming, rec = recNow, gps = gps, gear = if (recNow != null) gearNow else null, heat = heat, cell = cell,
                                     phoneBaro = sensors.pressureMmHg(), screw = screw, coils = coils,
                                     injMeans = injMeans.snapshot(), advMeans = advMeans.snapshot(), lam1Means = lam1, lam2Means = lam2,
                                     sweep = sweep?.result() ?: it.sweep)
@@ -977,6 +1045,8 @@ class DiagViewModel(app: Application) : AndroidViewModel(app) {
 }
 
 private const val DISPLAY_INTERVAL_NS = 400_000_000L
+internal val SPROCKET_FRONT = 11..19
+internal val SPROCKET_REAR = 30..52
 
 /** How long to keep trying after contact is lost before giving the session up. */
 private const val RECONNECT_WINDOW_MS = 90_000L
@@ -990,7 +1060,7 @@ private fun LiveData.blend(next: LiveData, a: Double = 0.25): LiveData = next.co
 )
 
 object BuildInfo {
-    const val VERSION = "0.18.1"
+    const val VERSION = "0.19.0"
     const val REPO = "https://github.com/jad3675/IAW-16M-Diag"
     const val LATEST_RELEASE = "$REPO/releases/latest"
     const val LATEST_RELEASE_API = "https://api.github.com/repos/jad3675/IAW-16M-Diag/releases/latest"

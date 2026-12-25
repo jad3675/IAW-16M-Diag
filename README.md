@@ -57,7 +57,7 @@ Known unknowns:
 | Tab | What you get |
 |---|---|
 | **Live** | RPM, throttle (volts and degrees), injector time, spark advance, water and air temperature, barometer (with the phone's own beside it, on phones that have one), battery. Smoothed so it can be read, with a Hold button. Behind each reading is a faint trace of its last minute; tap one for a large graph of the last one or five minutes, with engine speed behind it. The app keeps those five minutes whether or not a ride is being recorded. |
-| **Record** | CSV logging with GPS speed and accelerometer, a heat map of time spent in each fuel-map cell, 3D map views, saved logs with street-map replay and log-to-log comparison. |
+| **Record** | CSV logging with GPS speed, the gear worked out from it, and accelerometer, a heat map of time spent in each fuel-map cell, 3D map views, saved logs with street-map replay and log-to-log comparison. |
 | **Faults** | Present and stored faults in plain words, with clear. Also checks the ECU's barometer against the phone's, which the ECU cannot do for itself. |
 | **Tests** | Fuel pump, both injectors, both coils, tachometer. Throttle setup lives here too. |
 | **Log** | Adapter, ECU part number, wake-up code, and the raw protocol trace. Shareable. |
@@ -122,12 +122,14 @@ One CSV row per ECU sample, about 15 a second on the cable (about 60 from a chip
     time_s, rpm, tps_raw, tps_deg, inj_ms, advance_deg, water_c, air_c, baro_mmhg, battery_v,
     fgstat_hex, rpm_cell, tps_cell, gps_kmh, rpm_per_kmh, gps_lat, gps_lon, gps_acc_m,
     accel_x, accel_y, accel_z, phone_baro_mmhg, mix_screw, baro_raw, lambda_1, lambda_2, wb1_v, wb2_v,
-    coil1_dwell_ms, coil2_dwell_ms, coil1_charge_ms, coil2_charge_ms, inj_vert_ms
+    coil1_dwell_ms, coil2_dwell_ms, coil1_charge_ms, coil2_charge_ms, inj_vert_ms, gear
 
 - Engine speed, throttle and injector time are fresh in every row, spark advance in every other row,
   and the slow values (temperatures, barometer, battery) about once a second.
 - `rpm_cell` and `tps_cell` place the sample on the 16 x 16 fuel map.
 - `rpm_per_kmh` is constant in any one gear, so it tells you the gear without a gear sensor.
+- `gear` is the gear the app made of that as the ride went: see Gear below. Empty when there was
+  no saying.
 - `baro_raw` is the pressure reading as the ECU sent it, so a log stays usable if the scale is
   ever corrected again.
 - `lambda_1`, `lambda_2`, `wb1_v` and `wb2_v` are the daughter box's two wideband inputs: lambda
@@ -186,6 +188,31 @@ Load image**, then pick a 32 or 64 kB `.bin`.
 - A sweep test that flags readings jumping out and straight back, the mark of a worn sensor track or
   a poor connection.
 
+### Gear
+
+The ECU does not know what gear the bike is in: it has no speed input and no gear switch. The app
+works it out while recording, from engine speed against GPS speed. In any one gear with the clutch
+out, rpm per km/h is a constant, so a ride leaves one sharp peak per gear, and the app reads the
+gear off whichever peak the bike is on. It shows on the Live tab and goes in the log.
+
+- Nothing has to be set. The gearing is learned from the riding and kept for the next ride.
+- On the Ducati 1.6M bikes the 916, 748 and 996 gearboxes are on file, with front and rear sprocket
+  teeth in Settings, so there is a gear from the first pull instead of after a few minutes. The
+  figures are only a starting point: tyre wear, a sprocket you forgot to enter and the primary
+  drive all move every gear by the same factor, and the app fits that factor to what it sees.
+- On the MV Agusta and 1.5M settings no gearbox is on file. Gears are numbered from the lowest
+  one the ride used, which is right once first has been held above 15 km/h, and kept for next
+  time once a ride has used all six.
+- It says nothing below 15 km/h, with the clutch in, or between gears. Phone GPS reports about once
+  a second and late, so after a change the reading goes blank and comes back a second or two later.
+- Fifth and top are about 11 % apart on the wide gearbox and 9 % on the 748's. That is enough at a
+  steady speed, and the least margin there is.
+- The [log viewer](#log-viewer) does the job again from the log's engine speed and road speed,
+  and does it better: with the whole ride to hand it measures how far the GPS ran behind and puts
+  each change where it happened. That also works on logs recorded before this existed.
+- Not yet tried on a road: no ride log to hand has more than a minute of GPS in it. The method is
+  tested against made-up rides with a known gearbox and a late, noisy GPS.
+
 ## Log viewer
 
 Recorded rides open on a big screen at <https://jad3675.github.io/IAW-16M-Diag/>. It shows the
@@ -194,6 +221,8 @@ where on the fuel map grid the engine spent its time, with one cursor tying the 
 Drag across a stretch of the traces to zoom into it. Road speed and temperatures switch
 between km/h and °C or mph and °F; the log itself is always metric. The grid
 also turns into a 3D surface of time, injector time or spark advance per cell.
+A log with GPS speed in it also gets a gear trace, and the gearing found, as road speed per 1000 rpm
+in each gear: see [Gear](#gear).
 
 Open a chip image and the page will also **run it**. It carries a small 68HC11 emulator and
 enough of the ECU's surroundings to boot the chip's own program in your browser, feed it sensor
@@ -255,7 +284,7 @@ and where you ride; it cannot tell you whether the result is safe for the engine
 This project ships no chip images and no table values. Bring your own.
 
 To run it locally: `python3 -m http.server --directory docs`. Its arithmetic is checked by
-`node docs/test/log.test.js` and `node docs/test/chip.test.js`.
+`node docs/test/log.test.js`, `node docs/test/gear.test.js` and `node docs/test/chip.test.js`.
 
 A log made through the daughter box with a wideband on it also gets lambda traces, and lambda
 averaged in each cell of the grid.
@@ -369,7 +398,7 @@ holding the `android-all-instrumented` jars and it runs offline.
 
 | Path | Contents |
 |---|---|
-| `core/` | Plain Kotlin, no Android. Protocol (`Ecu16M`), scaling and fault tables (`Model`), logging (`Logging`), map grid and chip images (`MapGrid`), analysis (`Analysis`, `Track`). |
+| `core/` | Plain Kotlin, no Android. Protocol (`Ecu16M`), scaling and fault tables (`Model`), logging (`Logging`), map grid and chip images (`MapGrid`), gear from road speed (`Gear`), analysis (`Analysis`, `Track`). |
 | `core/src/testFixtures/` | The simulated ECU. Used by the tests, not shipped in the app. |
 | `app/` | Compose UI, USB transport, phone sensors, recording service. |
 

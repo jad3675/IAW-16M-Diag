@@ -573,8 +573,8 @@ class EcuTest {
         // the phone's pressure has its own column, empty when the phone has no sensor
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,,,,,,,,,,,"))
-        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,,,,,,,,,,,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData(pressureMmHg = 736.62)).endsWith(",736.6,,,,,,,,,,,,"))
+        assertTrue(CsvLog.row(1.0, d, PhoneData()).endsWith(",,,,,,,,,,,,,"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
         assertTrue(CsvLog.HEADER.contains(",phone_baro_mmhg"))
     }
@@ -611,8 +611,8 @@ class EcuTest {
         // the position has its own column in a log row, empty from a stock chip
         val d = LiveData(rpm = 0, injectorMs = 0.0, advanceDeg = 0.0, baroMmHg = 680, airTempC = 8, waterTempC = 20,
             tpsRaw = 16, batteryV = 12.5, tpsTrimRaw = 128, fgstat = 8)
-        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227,,,,,,,,,"))
-        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw,lambda_1,lambda_2,wb1_v,wb2_v,coil1_dwell_ms,coil2_dwell_ms,coil1_charge_ms,coil2_charge_ms,inj_vert_ms"))
+        assertTrue(CsvLog.row(1.0, d.copy(screw = 0x4F, baroRaw = 227), PhoneData()).endsWith(",,79,227,,,,,,,,,,"))
+        assertTrue(CsvLog.HEADER.endsWith(",phone_baro_mmhg,mix_screw,baro_raw,lambda_1,lambda_2,wb1_v,wb2_v,coil1_dwell_ms,coil2_dwell_ms,coil1_charge_ms,coil2_charge_ms,inj_vert_ms,gear"))
         assertEquals(CsvLog.HEADER.split(",").size, CsvLog.row(1.0, d, PhoneData()).split(",").size)
     }
 
@@ -678,7 +678,7 @@ class EcuTest {
         assertEquals(false, s.screwReadout)                                   // extension without the screw
         val got = s.next().data
         assertEquals(3120, got.coils!!.dwellUs[0])
-        assertTrue(CsvLog.row(1.0, got, PhoneData()).endsWith(",3.120,3.280,2.420,2.660,"))
+        assertTrue(CsvLog.row(1.0, got, PhoneData()).endsWith(",3.120,3.280,2.420,2.660,,"))
         s.close()
     }
 

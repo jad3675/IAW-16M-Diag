@@ -13,6 +13,7 @@ import m16.core.SimEcu
 import m16.core.SimTrack
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -326,6 +327,60 @@ class AppSmokeTest {
             again.setBike(m16.core.Bike.DUCATI_TWIN)
             assertEquals("916", m16.core.MapGrid.tables.label)
             assertEquals("Horizontal injector", m16.core.ActuatorTest.INJECTOR_HORIZ.title)
+        } finally {
+            m16.core.Bike.current = m16.core.Bike.DUCATI_TWIN
+            m16.core.MapGrid.tables = m16.core.MapTables.DEFAULT
+            prefs.edit().clear().commit()
+        }
+    }
+
+    /** Gear comes from engine speed against GPS speed while recording; sprockets are a setting and what a ride shows is kept. */
+    @Test fun theGearIsWorkedOutWhileRecordingAndKept() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val prefs = app.getSharedPreferences("settings", 0)
+        prefs.edit().clear().commit()
+        try {
+            val vm = DiagViewModel(app)
+            assertEquals(15 to 36, vm.ui.value.sprockets)               // the 916's, until told otherwise
+            assertNull(vm.ui.value.gearsLearned)
+            compose.setContent { App(vm, onShareLog = {}, onRecord = {}, onShareFile = { _, _ -> }, onLoadChip = {}) }
+            compose.onNodeWithContentDescription("Settings").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText("Front sprocket").assertExists()
+            compose.onNodeWithText("Nothing learned yet.").assertExists()
+            compose.onNodeWithText("Close").performClick()
+
+            connectSimulated(vm)
+            assertNull("no gear without a recording: the GPS is not running", vm.ui.value.gear)
+            assertEquals("connecting must not lose the setting", 15 to 36, vm.ui.value.sprockets)
+            vm.startRecording()
+            // the made-up road does 50 rpm per km/h whatever the engine is doing: one gear, held
+            waitFor("a gear", 30_000) { vm.ui.value.gear != null && (vm.ui.value.rec?.seconds ?: 0) >= 9 }
+            val shown = vm.ui.value.gear!!
+            vm.stopRecording()
+            assertNull(vm.ui.value.gear)
+            val lines = vm.ui.value.logs.first().file.readLines()
+            assertEquals("gear", lines[0].split(",").last())
+            assertTrue(lines.drop(1).count { it.split(",").last() == shown.toString() } > 20)
+            val learned = vm.ui.value.gearsLearned
+            assertNotNull(learned)
+            assertEquals(6, learned!!.size)
+            // not exactly 50: the made-up GPS has no delay, the app allows for a real one, and the engine speed is moving
+            assertTrue("$learned", kotlin.math.abs(learned[shown - 1] / 50.0 - 1) < 0.05)
+            vm.disconnect()
+            waitFor("disconnect") { vm.ui.value.conn == Conn.DISCONNECTED }
+
+            assertEquals(learned, DiagViewModel(app).ui.value.gearsLearned)      // the next launch starts from it
+            vm.setSprockets(14, 36)                                              // a new sprocket: the old gearing is no guide
+            assertEquals(14 to 36, vm.ui.value.sprockets)
+            assertNull(vm.ui.value.gearsLearned)
+            vm.setSprockets(3, 99)
+            assertEquals(11 to 52, vm.ui.value.sprockets)
+
+            vm.setPreset(1)                                                      // each model keeps its own
+            assertEquals(14 to 38, vm.ui.value.sprockets)
+            vm.setBike(m16.core.Bike.MV_750)                                     // no gearbox on file: nothing to set
+            assertNull(vm.ui.value.sprockets)
         } finally {
             m16.core.Bike.current = m16.core.Bike.DUCATI_TWIN
             m16.core.MapGrid.tables = m16.core.MapTables.DEFAULT

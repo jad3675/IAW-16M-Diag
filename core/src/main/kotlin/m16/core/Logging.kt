@@ -5,6 +5,8 @@ import java.util.Locale
 /** What the phone adds to each logged sample. Any of it can be missing. */
 data class PhoneData(
     val speedKmh: Double? = null,
+    /** How old the GPS fix behind [speedKmh] was when this was put together, in seconds. */
+    val fixAgeS: Double? = null,
     val lat: Double? = null,
     val lon: Double? = null,
     val accuracyM: Double? = null,
@@ -22,7 +24,7 @@ data class PhoneData(
 object CsvLog {
     const val HEADER = "time_s,rpm,tps_raw,tps_deg,inj_ms,advance_deg,water_c,air_c,baro_mmhg,battery_v," +
         "fgstat_hex,rpm_cell,tps_cell,gps_kmh,rpm_per_kmh,gps_lat,gps_lon,gps_acc_m,accel_x,accel_y,accel_z,phone_baro_mmhg,mix_screw,baro_raw," +
-        "lambda_1,lambda_2,wb1_v,wb2_v,coil1_dwell_ms,coil2_dwell_ms,coil1_charge_ms,coil2_charge_ms,inj_vert_ms"
+        "lambda_1,lambda_2,wb1_v,wb2_v,coil1_dwell_ms,coil2_dwell_ms,coil1_charge_ms,coil2_charge_ms,inj_vert_ms,gear"
 
     /** Columns that say where the bike was. Road speed is not among them. */
     private val POSITION_COLUMNS = setOf("gps_lat", "gps_lon")
@@ -48,7 +50,7 @@ object CsvLog {
 
     private fun f(v: Double?, digits: Int): String = if (v == null) "" else String.format(Locale.US, "%.${digits}f", v)
 
-    fun row(timeS: Double, d: LiveData, p: PhoneData): String {
+    fun row(timeS: Double, d: LiveData, p: PhoneData, gear: Int? = null): String {
         // RPM per km/h is constant in any one gear, so it identifies the gear without a gear sensor.
         val ratio = p.speedKmh?.takeIf { it >= 10.0 && d.rpm > 0 }?.let { d.rpm / it }
         return listOf(
@@ -62,7 +64,7 @@ object CsvLog {
             f(d.lambda1, 3), f(d.lambda2, 3), f(d.wb1Volts, 3), f(d.wb2Volts, 3),
             f(d.coils?.dwellUs?.get(0)?.div(1000.0), 3), f(d.coils?.dwellUs?.get(1)?.div(1000.0), 3),
             f(d.coils?.chargeUs?.get(0)?.div(1000.0), 3), f(d.coils?.chargeUs?.get(1)?.div(1000.0), 3),
-            f(d.injectorVertMs, 3),
+            f(d.injectorVertMs, 3), gear?.toString() ?: "",
         ).joinToString(",")
     }
 }

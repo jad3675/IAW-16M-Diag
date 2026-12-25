@@ -2,7 +2,7 @@
 // one cursor. Reading and arithmetic live in log.js.
 (function () {
   'use strict';
-  const Log = window.M16Log, Chip = window.M16Chip;
+  const Log = window.M16Log, Chip = window.M16Chip, Gear = window.M16Gear;
   const $ = (id) => document.getElementById(id);
 
   // Road speed and temperature can be shown either way. Logs are always metric; only the display changes.
@@ -30,6 +30,8 @@
     { key: 'lambda_1', label: 'Lambda 1', unit: 'λ', digits: 2 },
     { key: 'lambda_2', label: 'Lambda 2', unit: 'λ', digits: 2 },
     { key: 'speed_shown', label: 'Road speed', get unit() { return U.speed; }, digits: 0, min: 0 },
+    // worked out here from engine speed and road speed, whatever the log's own gear column says
+    { key: 'gear_shown', label: 'Gear', unit: '', digits: 0, min: 0, max: 6 },
     // only in logs from a chip with the coil readout (diagnostic extension); read every couple of seconds
     { key: 'coil1_dwell_ms', label: 'Coil 1 dwell', unit: 'ms', digits: 2, min: 0 },
     { key: 'coil2_dwell_ms', label: 'Coil 2 dwell', unit: 'ms', digits: 2, min: 0 },
@@ -124,6 +126,7 @@
     const m = Math.floor(s / 60);
     return m + ':' + String(Math.floor(s - m * 60)).padStart(2, '0');
   }
+  const ORDINALS = ['1st', '2nd', '3rd', '4th', '5th', '6th'];
   const num = (v, d) => (v === v && v !== undefined ? v.toFixed(d) : 'none');
 
   // ------------------------------------------------------------------ loading
@@ -147,6 +150,8 @@
     state.track = Log.track(log);
     state.terrain = Log.terrain(log);
     state.baro = Log.baro(log);
+    state.gears = Gear.analyse(log);
+    log.cols.gear_shown = state.gears ? state.gears.gear : undefined;
     state.t0 = log.t[0]; state.t1 = log.t[log.n - 1];
     if (state.t1 <= state.t0) state.t1 = state.t0 + 1;
     state.cursor = 0; state.pinned = false;
@@ -181,6 +186,13 @@
     $('sumKmh').textContent = s.kmh.count ? num(U.kmh(s.kmh.max), 0) + ' ' + U.speed : 'no GPS in this log';
     $('sumWater').textContent = s.water.count ? num(U.degC(s.water.min), 0) + ' to ' + num(U.degC(s.water.max), 0) + ' ' + U.temp : 'none';
     $('sumBattery').textContent = s.battery.count ? num(s.battery.min, 1) + ' to ' + num(s.battery.max, 1) + ' V' : 'none';
+    // Road speed per 1000 rpm is how riders talk about gearing, so that is what is shown.
+    const gr = state.gears && state.gears.ratios.length ? state.gears : null;
+    $('sumGearRow').hidden = !gr;
+    $('sumGear').textContent = !gr ? '' : gr.ratios.map((r, i) => ORDINALS[i] + ' ' + num(U.kmh(1000 / r), 1)).join(', ') +
+      ' ' + U.speed + ' per 1000 rpm, from engine speed against GPS speed' +
+      (gr.lag >= 0.2 ? ' (GPS ' + num(gr.lag, 1) + ' s behind)' : '') +
+      (gr.ratios.length < 6 ? '. Numbered from the lowest gear this ride used' : '');
     const b = state.baro;
     $('sumBaroRow').hidden = !b;      // only logs from a phone with a barometer have anything to say here
     $('sumBaro').textContent = !b ? ''
@@ -426,7 +438,7 @@
         const v = lo + (hi - lo) * f;
         const y = Math.round(yOf(v)) + 0.5;
         g.beginPath(); g.moveTo(PAD.left, y); g.lineTo(w - PAD.right, y); g.stroke();
-        g.fillText(v.toFixed(hi - lo < 20 ? 1 : 0), PAD.left - 8, Math.min(top + panelH - 7, Math.max(top + 7, y)));
+        g.fillText(v.toFixed(hi - lo < 20 && tr.digits > 0 ? 1 : 0), PAD.left - 8, Math.min(top + panelH - 7, Math.max(top + 7, y)));
       }
       // the trace, reduced to one min-max stroke per pixel so long rides stay honest and fast
       g.save();
@@ -467,7 +479,7 @@
       // name of the trace, top left, in text colour
       g.fillStyle = css.ink; g.textAlign = 'left';
       g.font = '500 13px Barlow, system-ui, sans-serif';
-      const name = tr.label + ', ' + tr.unit + (ghosts.length ? '   (red: the chip\'s own code)' : '');
+      const name = tr.label + (tr.unit ? ', ' + tr.unit : '') + (ghosts.length ? '   (red: the chip\'s own code)' : '');
       const tw = g.measureText(name).width;
       g.fillStyle = css.face; g.globalAlpha = 0.85; g.fillRect(PAD.left + 4, top + 2, tw + 8, 18); g.globalAlpha = 1;
       g.fillStyle = css.ink; g.fillText(name, PAD.left + 8, top + 11);
@@ -503,7 +515,7 @@
     const grid = activeGrid();
     const items = [['Time', clock(log.t[i]) + ' <small>' + (log.t[i] % 1).toFixed(2).slice(1) + '</small>']];
     for (const tr of activeTraces()) {
-      items.push([tr.label, num(c[tr.key][i], tr.digits) + ' <small>' + tr.unit + '</small>']);
+      items.push([tr.label, tr.key === 'gear_shown' && c[tr.key][i] !== c[tr.key][i] ? '–' : num(c[tr.key][i], tr.digits) + ' <small>' + tr.unit + '</small>']);
       const gh = tr.ghost && c[tr.ghost], ghB = tr.ghost && c[tr.ghost + '_b'];
       if (gh && gh[i] === gh[i]) items.push([tr.label + ', chip\'s code', num(gh[i], tr.digits) + ' <small>' + tr.unit + '</small>' + (ghB && ghB[i] === ghB[i] ? ' <small>and</small> ' + num(ghB[i], tr.digits) : '')]);
     }

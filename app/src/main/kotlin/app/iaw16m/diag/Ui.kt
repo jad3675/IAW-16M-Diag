@@ -307,6 +307,10 @@ private fun LiveScreen(ui: Ui, live: History, onHold: () -> Unit, onTrace: (Trac
             modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
             color = if (d.rpm > 9500) Red else Green, trackColor = Panel,
         )
+        // Only while recording: that is when the GPS is running, and gear comes from road speed.
+        if (ui.rec != null) Tile("Gear", ui.gear?.toString() ?: "–", "", Modifier.fillMaxWidth(),
+            sub = if (ui.gear != null) "From engine speed and GPS speed, a second or two behind a change"
+            else "No saying: needs GPS speed above 15 km/h and the clutch out")
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tile("Battery", "%.1f".format(d.batteryV), "V", Modifier.weight(1f), trace = Trace.BATTERY, traces = traces)
             Tile("Throttle", "%.2f".format(d.tpsVoltsApprox), "V", Modifier.weight(1f),
@@ -397,7 +401,7 @@ private fun RecordScreen(ui: Ui, vm: DiagViewModel, onRecord: () -> Unit, onShar
                     ) { Text(if (r != null) "Stop" else "Record") }
                 }
                 if (r != null) Text(r.name, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Dim)
-                ui.gps?.let { Text(it, fontSize = 13.sp) }
+                ui.gps?.let { Text(it + (ui.gear?.let { g -> ", gear $g" } ?: ""), fontSize = 13.sp) }
                 ui.notice?.let { Text(it, color = Amber, fontSize = 13.sp) }
             }
         }
@@ -843,6 +847,34 @@ private fun SettingsScreen(ui: Ui, vm: DiagViewModel, onClose: () -> Unit) {
             }
         }
         Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Gear", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "The ECU does not know the gear. While recording, the app works it out from engine speed and GPS speed, " +
+                        "shows it on Live and writes it to the log. It learns the bike's gearing from the riding.",
+                    color = Dim, fontSize = 13.sp,
+                )
+                val teeth = ui.sprockets
+                val box = ui.bike.gearboxes.getOrNull(ui.preset)
+                if (teeth != null && box != null) {
+                    Text("Starting point: the ${box.name} gearbox, from the model picked on the Record tab, with these sprockets.", fontSize = 13.sp)
+                    Stepper("Front sprocket", teeth.first, SPROCKET_FRONT) { vm.setSprockets(it, teeth.second) }
+                    Stepper("Rear sprocket", teeth.second, SPROCKET_REAR) { vm.setSprockets(teeth.first, it) }
+                } else {
+                    Text("No gearbox is on file for this bike, so there is nothing to set: gears are numbered from the lowest one seen, " +
+                        "and kept for next time once a ride has used all six.", fontSize = 13.sp)
+                }
+                val learned = ui.gearsLearned
+                if (learned != null) {
+                    Text("Learned, rpm per km/h: " + learned.mapIndexed { i, r -> "${i + 1}: %.1f".format(r) }.joinToString("   "), fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Changing a sprocket forgets this.", color = Dim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = vm::forgetGears) { Text("Forget") }
+                    }
+                } else Text("Nothing learned yet.", color = Dim, fontSize = 12.sp)
+            }
+        }
+        Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("App", fontSize = 17.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(4.dp))
@@ -877,6 +909,17 @@ private fun SettingsScreen(ui: Ui, vm: DiagViewModel, onClose: () -> Unit) {
         }
     }
     }
+    }
+}
+
+@Composable
+private fun Stepper(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, color = Dim, fontSize = 13.sp, modifier = Modifier.width(130.dp))
+        OutlinedButton(onClick = { onChange(value - 1) }, enabled = value > range.first, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("−") }
+        Text("$value", fontSize = 16.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(horizontal = 14.dp))
+        OutlinedButton(onClick = { onChange(value + 1) }, enabled = value < range.last, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("+") }
+        Text("teeth", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(start = 10.dp))
     }
 }
 

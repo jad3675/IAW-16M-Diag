@@ -118,6 +118,7 @@ class PhoneSensors(private val ctx: Context) : SensorEventListener, LocationList
         }
         return PhoneData(
             speedKmh = f?.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 },
+            fixAgeS = f?.let { (SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos) / 1e9 },
             lat = f?.latitude, lon = f?.longitude,
             accuracyM = f?.takeIf { it.hasAccuracy() }?.accuracy?.toDouble(),
             accelX = ax, accelY = ay, accelZ = az,
